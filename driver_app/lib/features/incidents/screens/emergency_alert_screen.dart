@@ -8,7 +8,7 @@ class EmergencyAlertScreen extends StatefulWidget {
 
   const EmergencyAlertScreen({
     super.key,
-    this.tripId = 'route_07',
+    this.tripId = 'route_08',
     this.driverName = 'Dilan',
     this.vehicleNumber = 'NB-4578',
   });

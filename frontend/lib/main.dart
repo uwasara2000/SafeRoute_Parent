@@ -26,7 +26,7 @@ class ParentTrackingApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.blueAccent),
         useMaterial3: true,
       ),
-      home: const LiveTrackingScreen(tripId: 'trip_001'),
+      home: const LiveTrackingScreen(tripId: 'route_08'),
     );
   }
 }

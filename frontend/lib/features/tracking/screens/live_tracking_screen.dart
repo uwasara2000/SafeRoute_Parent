@@ -9,7 +9,7 @@ class LiveTrackingScreen extends StatefulWidget {
 
   const LiveTrackingScreen({
     super.key,
-    this.tripId = 'trip_001',
+    this.tripId = 'route_08',
   });
 
   @override
@@ -21,11 +21,13 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
 
   GoogleMapController? _mapController;
   StreamSubscription<BusLocation?>? _locationSubscription;
+  StreamSubscription<List<LatLng>>? _pathSubscription;
   StreamSubscription<bool>? _tripStatusSubscription;
 
   BusLocation? _latestLocation;
   bool _isTripActive = true;
   Marker? _busMarker;
+  List<LatLng> _livePathPoints = const [];
   Timer? _statusTicker;
 
   // Default fallback camera (Colombo, Sri Lanka demo position)
@@ -49,6 +51,15 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
       if (location != null) {
         _applyLocationUpdate(location);
       }
+    });
+
+    _pathSubscription = _trackingService
+        .watchLivePath(widget.tripId)
+        .listen((points) {
+      if (!mounted) return;
+      setState(() {
+        _livePathPoints = points;
+      });
     });
 
     _tripStatusSubscription = _trackingService
@@ -124,6 +135,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
   @override
   void dispose() {
     _locationSubscription?.cancel();
+    _pathSubscription?.cancel();
     _tripStatusSubscription?.cancel();
     _statusTicker?.cancel();
     _mapController?.dispose();
@@ -173,6 +185,19 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
               zoom: 14.5,
             ),
             markers: _busMarker != null ? {_busMarker!} : {},
+            polylines: _livePathPoints.length >= 2
+                ? {
+                    Polyline(
+                      polylineId: const PolylineId('driver_live_path'),
+                      points: _livePathPoints,
+                      color: const Color(0xFF0284C7),
+                      width: 6,
+                      startCap: Cap.roundCap,
+                      endCap: Cap.roundCap,
+                      jointType: JointType.round,
+                    ),
+                  }
+                : {},
             myLocationButtonEnabled: false,
             zoomControlsEnabled: false,
             onMapCreated: (controller) {

@@ -190,7 +190,7 @@ class _DriverTripsScreenState extends State<DriverTripsScreen> {
                           Navigator.of(context).push(
                             MaterialPageRoute(
                               builder: (_) => TripDetailsScreen(
-                                tripId: 'route_07',
+                                tripId: 'route_08',
                                 routeName: 'Route 07 • Lake Road',
                                 vehicleNumber: 'NB-4578',
                                 driverName: widget.driverName,

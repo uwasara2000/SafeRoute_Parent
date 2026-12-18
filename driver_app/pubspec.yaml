@@ -17,6 +17,7 @@ dependencies:
   cloud_firestore: any
   google_maps_flutter: ^2.19.0
   http: ^1.2.2
+  geolocator: ^14.2.0
 
 dev_dependencies:
   flutter_test:

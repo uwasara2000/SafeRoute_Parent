@@ -7,7 +7,7 @@ class ReportDelayScreen extends StatefulWidget {
 
   const ReportDelayScreen({
     super.key,
-    this.tripId = 'route_07',
+    this.tripId = 'route_08',
     this.routeName = 'Route 07 · Morning School Route',
   });
 

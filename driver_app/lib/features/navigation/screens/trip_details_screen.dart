@@ -10,7 +10,7 @@ class TripDetailsScreen extends StatefulWidget {
 
   const TripDetailsScreen({
     super.key,
-    this.tripId = 'route_07',
+    this.tripId = 'route_08',
     this.routeName = 'Route 07 • Lake Road',
     this.vehicleNumber = 'NB-4578',
     this.driverName = 'Dilan',

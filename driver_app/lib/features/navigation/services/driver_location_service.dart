@@ -1,19 +1,25 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:geolocator/geolocator.dart';
 import '../models/bus_location.dart';
 
 class DriverLocationService {
   final FirebaseDatabase _database = FirebaseDatabase.instance;
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
 
+  StreamSubscription<Position>? _positionSubscription;
   Timer? _simulationTimer;
-  int _waypointIndex = 0;
   bool _isBroadcasting = false;
+  double? _lastPathLat;
+  double? _lastPathLng;
 
   bool get isBroadcasting => _isBroadcasting;
 
-  // Realistic Route 08 Waypoints (Nawala -> Nugegoda -> Havelock -> Royal College)
+  static const double _minPathDistanceMeters = 5.0;
+
+  // Fallback Route 08 Waypoints (Nawala -> Nugegoda -> Havelock -> Royal College)
   static const List<Map<String, double>> route08Waypoints = [
     {'lat': 6.8906, 'lng': 79.8890, 'heading': 180.0, 'speed': 7.5}, // Nawala Junction
     {'lat': 6.8860, 'lng': 79.8885, 'heading': 190.0, 'speed': 8.2}, // Open University Stop
@@ -26,20 +32,81 @@ class DriverLocationService {
     {'lat': 6.9030, 'lng': 79.8615, 'heading': 355.0, 'speed': 5.0}, // Royal College Gate
   ];
 
-  /// Broadcast live location to Realtime Database
+  /// Verify device GPS is enabled and location permission is granted.
+  /// Returns null when ready, or a human-readable error message.
+  Future<String?> ensureLocationReady() async {
+    final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+    if (!serviceEnabled) {
+      return 'GPS is turned off on your phone. Please enable Location services.';
+    }
+
+    var permission = await Geolocator.checkPermission();
+    if (permission == LocationPermission.denied) {
+      permission = await Geolocator.requestPermission();
+    }
+
+    if (permission == LocationPermission.denied) {
+      return 'Location permission denied. Allow Location access to broadcast live GPS.';
+    }
+
+    if (permission == LocationPermission.deniedForever) {
+      return 'Location permission permanently denied. Enable it in App Settings.';
+    }
+
+    return null;
+  }
+
+  LocationSettings _buildLocationSettings() {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      return AndroidSettings(
+        accuracy: LocationAccuracy.bestForNavigation,
+        distanceFilter: 5,
+        intervalDuration: const Duration(seconds: 3),
+      );
+    }
+    return const LocationSettings(
+      accuracy: LocationAccuracy.bestForNavigation,
+      distanceFilter: 5,
+    );
+  }
+
+  BusLocation _positionToBusLocation(Position position) {
+    return BusLocation(
+      latitude: position.latitude,
+      longitude: position.longitude,
+      heading: position.heading >= 0 ? position.heading : null,
+      speedMps: position.speed >= 0 ? position.speed : null,
+      accuracyM: position.accuracy >= 0 ? position.accuracy : null,
+      updatedAt: DateTime.now(),
+    );
+  }
+
+  bool _shouldAppendToPath(double latitude, double longitude) {
+    if (_lastPathLat == null || _lastPathLng == null) return true;
+    final movedMeters = Geolocator.distanceBetween(
+      _lastPathLat!,
+      _lastPathLng!,
+      latitude,
+      longitude,
+    );
+    return movedMeters >= _minPathDistanceMeters;
+  }
+
+  /// Broadcast live location (and append to live path) in Realtime Database
   Future<void> broadcastLocation({
     required String tripId,
     required double latitude,
     required double longitude,
     double? heading,
     double? speedMps,
+    double? accuracyM,
   }) async {
     final location = BusLocation(
       latitude: latitude,
       longitude: longitude,
       heading: heading,
       speedMps: speedMps,
-      accuracyM: 5.0,
+      accuracyM: accuracyM ?? 5.0,
       updatedAt: DateTime.now(),
     );
 
@@ -48,7 +115,18 @@ class DriverLocationService {
       await _database.ref('liveTrips/$tripId/location').set(location.toMap());
       await _database.ref('liveTrips/$tripId/active').set(true);
 
-      // 2. Also mirror to Firestore for historical journey & admin monitoring
+      // 2. Append point to live path when moved at least 5m (or first point)
+      if (_shouldAppendToPath(latitude, longitude)) {
+        _lastPathLat = latitude;
+        _lastPathLng = longitude;
+        await _database.ref('liveTrips/$tripId/path').push().set({
+          'latitude': latitude,
+          'longitude': longitude,
+          'updatedAt': location.updatedAt.millisecondsSinceEpoch,
+        });
+      }
+
+      // 3. Mirror to Firestore for historical journey & admin monitoring
       await _firestore.collection('trips').doc(tripId).set({
         'currentLocation': {
           'latitude': latitude,
@@ -65,49 +143,110 @@ class DriverLocationService {
     }
   }
 
-  /// Start simulated vehicle movement along Route 08
-  void startLocationBroadcast({
+  /// Start streaming real phone GPS coordinates to Firebase
+  Future<void> startLocationBroadcast({
     required String tripId,
     Function(BusLocation)? onLocationUpdated,
-  }) {
+    Function(String message)? onError,
+    bool clearExistingPath = true,
+  }) async {
     if (_isBroadcasting) return;
+
+    final permissionError = await ensureLocationReady();
+    if (permissionError != null) {
+      onError?.call(permissionError);
+      return;
+    }
+
     _isBroadcasting = true;
 
-    _database.ref('liveTrips/$tripId/active').set(true);
+    try {
+      if (clearExistingPath) {
+        _lastPathLat = null;
+        _lastPathLng = null;
+        await _database.ref('liveTrips/$tripId/path').remove();
+      }
+      await _database.ref('liveTrips/$tripId/active').set(true);
+    } catch (_) {}
 
-    _simulationTimer = Timer.periodic(const Duration(seconds: 4), (timer) {
-      if (!_isBroadcasting) return;
+    // Emit an immediate initial fix if available so parent sees marker right away
+    try {
+      final lastKnown = await Geolocator.getLastKnownPosition();
+      if (lastKnown != null && _isBroadcasting) {
+        final loc = _positionToBusLocation(lastKnown);
+        await broadcastLocation(
+          tripId: tripId,
+          latitude: loc.latitude,
+          longitude: loc.longitude,
+          heading: loc.heading,
+          speedMps: loc.speedMps,
+          accuracyM: loc.accuracyM,
+        );
+        onLocationUpdated?.call(loc);
+      }
+    } catch (_) {}
 
-      final current = route08Waypoints[_waypointIndex];
-      final location = BusLocation(
-        latitude: current['lat']!,
-        longitude: current['lng']!,
-        heading: current['heading'],
-        speedMps: current['speed'],
-        accuracyM: 4.5,
-        updatedAt: DateTime.now(),
+    try {
+      final current = await Geolocator.getCurrentPosition(
+        locationSettings: LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: const Duration(seconds: 10),
+        ),
       );
+      if (_isBroadcasting) {
+        final loc = _positionToBusLocation(current);
+        await broadcastLocation(
+          tripId: tripId,
+          latitude: loc.latitude,
+          longitude: loc.longitude,
+          heading: loc.heading,
+          speedMps: loc.speedMps,
+          accuracyM: loc.accuracyM,
+        );
+        onLocationUpdated?.call(loc);
+      }
+    } catch (_) {
+      // Position stream below will continue trying for a fresh GPS lock
+    }
 
-      broadcastLocation(
-        tripId: tripId,
-        latitude: location.latitude,
-        longitude: location.longitude,
-        heading: location.heading,
-        speedMps: location.speedMps,
-      );
+    await _positionSubscription?.cancel();
+    _positionSubscription = Geolocator.getPositionStream(
+      locationSettings: _buildLocationSettings(),
+    ).listen(
+      (position) {
+        if (!_isBroadcasting) return;
+        final loc = _positionToBusLocation(position);
+        broadcastLocation(
+          tripId: tripId,
+          latitude: loc.latitude,
+          longitude: loc.longitude,
+          heading: loc.heading,
+          speedMps: loc.speedMps,
+          accuracyM: loc.accuracyM,
+        );
+        onLocationUpdated?.call(loc);
+      },
+      onError: (Object error) {
+        _isBroadcasting = false;
+        onError?.call('GPS stream error: $error');
+      },
+    );
+  }
 
-      onLocationUpdated?.call(location);
-
-      _waypointIndex = (_waypointIndex + 1) % route08Waypoints.length;
-    });
+  /// Pause live GPS streaming without clearing the active trip path
+  Future<void> pauseLocationBroadcast() async {
+    _isBroadcasting = false;
+    await _positionSubscription?.cancel();
+    _positionSubscription = null;
+    _simulationTimer?.cancel();
+    _simulationTimer = null;
   }
 
   /// Stop broadcasting when trip ends
   Future<void> stopLocationBroadcast(String tripId) async {
-    _isBroadcasting = false;
-    _simulationTimer?.cancel();
-    _simulationTimer = null;
-    _waypointIndex = 0;
+    await pauseLocationBroadcast();
+    _lastPathLat = null;
+    _lastPathLng = null;
 
     try {
       await _database.ref('liveTrips/$tripId/active').set(false);
@@ -119,7 +258,11 @@ class DriverLocationService {
   }
 
   void dispose() {
+    _isBroadcasting = false;
+    _positionSubscription?.cancel();
+    _positionSubscription = null;
     _simulationTimer?.cancel();
+    _simulationTimer = null;
   }
 }
 

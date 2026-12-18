@@ -25,9 +25,11 @@ class _ActiveTripMapScreenState extends State<ActiveTripMapScreen> {
   GoogleMapController? _mapController;
 
   bool _isBroadcasting = true;
+  bool _hasGpsLock = false;
   LatLng _currentPosition = const LatLng(6.8906, 79.8890); // Nawala Junction
-  double _currentSpeedKmH = 32.0;
+  double _currentSpeedKmH = 0.0;
   int _currentStopIndex = 0;
+  final List<LatLng> _liveTrailPoints = [];
 
   final List<Map<String, dynamic>> _stops = [
     {'name': 'Lake Road stop', 'lat': 6.8906, 'lng': 79.8890, 'students': 4},
@@ -39,14 +41,14 @@ class _ActiveTripMapScreenState extends State<ActiveTripMapScreen> {
     {'name': 'Colombo Central College', 'lat': 6.9030, 'lng': 79.8615, 'students': 0},
   ];
 
-  late final Set<Polyline> _polylines;
-  late final Set<Marker> _markers;
+  late Set<Polyline> _polylines;
+  late Set<Marker> _markers;
 
   @override
   void initState() {
     super.initState();
     _initRouteData();
-    _startLiveBroadcast();
+    _startLiveBroadcast(clearExistingPath: true);
   }
 
   @override
@@ -56,23 +58,36 @@ class _ActiveTripMapScreenState extends State<ActiveTripMapScreen> {
   }
 
   void _initRouteData() {
+    _polylines = _buildPolylines();
+    _markers = _buildMarkers();
+  }
+
+  Set<Polyline> _buildPolylines() {
     final routePoints = DriverLocationService.route08Waypoints
         .map((wp) => LatLng(wp['lat']!, wp['lng']!))
         .toList();
 
-    _polylines = {
+    return {
       Polyline(
         polylineId: const PolylineId('route_08_path'),
         points: routePoints,
-        color: const Color(0xFF0D6B5D),
-        width: 5,
+        color: const Color(0xFF0D6B5D).withValues(alpha: 0.35),
+        width: 4,
       ),
+      if (_liveTrailPoints.length >= 2)
+        Polyline(
+          polylineId: const PolylineId('live_travelled_path'),
+          points: List<LatLng>.from(_liveTrailPoints),
+          color: const Color(0xFF0284C7),
+          width: 6,
+          startCap: Cap.roundCap,
+          endCap: Cap.roundCap,
+          jointType: JointType.round,
+        ),
     };
-
-    _updateMarkers();
   }
 
-  void _updateMarkers() {
+  Set<Marker> _buildMarkers() {
     final newMarkers = <Marker>{};
 
     // 1. Bus Marker
@@ -81,9 +96,9 @@ class _ActiveTripMapScreenState extends State<ActiveTripMapScreen> {
         markerId: const MarkerId('driver_bus'),
         position: _currentPosition,
         icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueCyan),
-        infoWindow: const InfoWindow(
+        infoWindow: InfoWindow(
           title: 'Fleet #NB-4821',
-          snippet: 'School Bus • Live Broadcasting',
+          snippet: _hasGpsLock ? 'Live Phone GPS • Broadcasting' : 'Waiting for GPS fix...',
         ),
       ),
     );
@@ -107,52 +122,78 @@ class _ActiveTripMapScreenState extends State<ActiveTripMapScreen> {
       );
     }
 
+    return newMarkers;
+  }
+
+  void _refreshMapOverlays() {
     setState(() {
-      _markers = newMarkers;
+      _polylines = _buildPolylines();
+      _markers = _buildMarkers();
     });
   }
 
-  void _startLiveBroadcast() {
-    _locationService.startLocationBroadcast(
+  Future<void> _startLiveBroadcast({required bool clearExistingPath}) async {
+    await _locationService.startLocationBroadcast(
       tripId: widget.tripId,
+      clearExistingPath: clearExistingPath,
       onLocationUpdated: (busLoc) {
         if (!mounted) return;
+        final nextPos = LatLng(busLoc.latitude, busLoc.longitude);
+        final firstFix = !_hasGpsLock;
+
         setState(() {
-          _currentPosition = LatLng(busLoc.latitude, busLoc.longitude);
-          _currentSpeedKmH = ((busLoc.speedMps ?? 8.0) * 3.6).roundToDouble();
-          _updateMarkers();
+          _hasGpsLock = true;
+          _isBroadcasting = true;
+          _currentPosition = nextPos;
+          _currentSpeedKmH = ((busLoc.speedMps ?? 0.0) * 3.6).roundToDouble();
+          if (_liveTrailPoints.isEmpty || _liveTrailPoints.last != nextPos) {
+            _liveTrailPoints.add(nextPos);
+          }
+          _polylines = _buildPolylines();
+          _markers = _buildMarkers();
         });
 
-        // Smooth camera follow
         _mapController?.animateCamera(
-          CameraUpdate.newLatLng(_currentPosition),
+          firstFix
+              ? CameraUpdate.newLatLngZoom(nextPos, 16.0)
+              : CameraUpdate.newLatLng(nextPos),
+        );
+      },
+      onError: (message) {
+        if (!mounted) return;
+        setState(() => _isBroadcasting = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(message),
+            backgroundColor: const Color(0xFFEF4444),
+          ),
         );
       },
     );
   }
 
-  void _toggleBroadcast() {
+  Future<void> _toggleBroadcast() async {
     if (_isBroadcasting) {
-      _locationService.dispose();
+      await _locationService.pauseLocationBroadcast();
+      if (!mounted) return;
       setState(() => _isBroadcasting = false);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('GPS broadcast paused.')),
       );
     } else {
-      _startLiveBroadcast();
       setState(() => _isBroadcasting = true);
+      await _startLiveBroadcast(clearExistingPath: false);
+      if (!mounted || !_locationService.isBroadcasting) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('GPS broadcasting live to parent app.')),
+        const SnackBar(content: Text('Live GPS broadcasting to parent app.')),
       );
     }
   }
 
   void _advanceToNextStop() {
     if (_currentStopIndex < _stops.length - 1) {
-      setState(() {
-        _currentStopIndex++;
-        _updateMarkers();
-      });
+      _currentStopIndex++;
+      _refreshMapOverlays();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Arrived at ${_stops[_currentStopIndex]['name']}'),
@@ -391,8 +432,8 @@ class _ActiveTripMapScreenState extends State<ActiveTripMapScreen> {
                         onPressed: () {
                           Navigator.of(context).push(
                             MaterialPageRoute(
-                              builder: (_) => const ReportDelayScreen(
-                                tripId: 'route_08',
+                              builder: (_) => ReportDelayScreen(
+                                tripId: widget.tripId,
                                 routeName: 'Route 08',
                               ),
                             ),
