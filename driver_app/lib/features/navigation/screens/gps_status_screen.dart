@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:firebase_database/firebase_database.dart';
 
 class GpsStatusScreen extends StatefulWidget {
   final String driverName;
@@ -19,9 +21,16 @@ class _GpsStatusScreenState extends State<GpsStatusScreen>
   late Animation<double> _fadeAnimation;
   late Animation<Offset> _slideAnimation;
 
+  bool _gpsEnabled = true;
+  String _permissionLabel = 'ALLOWED';
+  String _permissionDetail = 'Precise · Checking status...';
+  bool _isTripLive = false;
+  String _lastUpdateLabel = 'No recent trip broadcast';
+
   @override
   void initState() {
     super.initState();
+    _loadLiveGpsStatus();
 
     // Radar pulse animation
     _radarController = AnimationController(
@@ -49,6 +58,58 @@ class _GpsStatusScreenState extends State<GpsStatusScreen>
     ));
 
     _entranceController.forward();
+  }
+
+  Future<void> _loadLiveGpsStatus() async {
+    try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+
+      String permBadge = 'DENIED';
+      String permSub = 'Tap Android Settings to allow location';
+      if (!serviceEnabled) {
+        permBadge = 'GPS OFF';
+        permSub = 'Device location services turned off';
+      } else if (perm == LocationPermission.always) {
+        permBadge = 'ALLOWED';
+        permSub = 'Precise · Allow all the time';
+      } else if (perm == LocationPermission.whileInUse) {
+        permBadge = 'ALLOWED';
+        permSub = 'Precise · While using the app';
+      }
+
+      final activeSnap = await FirebaseDatabase.instance
+          .ref('liveTrips/route_07/active')
+          .get();
+      final locSnap = await FirebaseDatabase.instance
+          .ref('liveTrips/route_07/location/updatedAt')
+          .get();
+
+      String updatedLabel = 'Standby · Ready for trip';
+      if (locSnap.value != null) {
+        final dt = DateTime.tryParse(locSnap.value.toString())?.toLocal();
+        if (dt != null) {
+          final hour12 = dt.hour > 12 ? dt.hour - 12 : (dt.hour == 0 ? 12 : dt.hour);
+          final min = dt.minute.toString().padLeft(2, '0');
+          final amPm = dt.hour >= 12 ? 'PM' : 'AM';
+          updatedLabel = 'Today, $hour12:$min $amPm';
+        }
+      }
+
+      if (mounted) {
+        setState(() {
+          _gpsEnabled = serviceEnabled &&
+              (perm == LocationPermission.always || perm == LocationPermission.whileInUse);
+          _permissionLabel = permBadge;
+          _permissionDetail = permSub;
+          _isTripLive = activeSnap.value == true;
+          _lastUpdateLabel = updatedLabel;
+        });
+      }
+    } catch (_) {}
   }
 
   @override
@@ -86,20 +147,20 @@ class _GpsStatusScreenState extends State<GpsStatusScreen>
 
                         const SizedBox(height: 18),
 
-                        // Status Badge: STANDBY
+                        // Status Badge: STANDBY or LIVE
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFF1F5F9),
+                            color: _isTripLive ? const Color(0xFFDCFCE7) : const Color(0xFFF1F5F9),
                             borderRadius: BorderRadius.circular(10),
                           ),
-                          child: const Text(
-                            'STANDBY',
+                          child: Text(
+                            _isTripLive ? 'ACTIVE' : 'STANDBY',
                             style: TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.bold,
                               letterSpacing: 1.0,
-                              color: Color(0xFF64748B),
+                              color: _isTripLive ? const Color(0xFF15803D) : const Color(0xFF64748B),
                             ),
                           ),
                         ),
@@ -107,9 +168,9 @@ class _GpsStatusScreenState extends State<GpsStatusScreen>
                         const SizedBox(height: 16),
 
                         // Headline & Subtitle
-                        const Text(
-                          'Location sharing is off',
-                          style: TextStyle(
+                        Text(
+                          _isTripLive ? 'Location sharing is live' : 'Location sharing is off',
+                          style: const TextStyle(
                             fontSize: 22,
                             fontWeight: FontWeight.bold,
                             color: Color(0xFF0F172A),
@@ -252,10 +313,10 @@ class _GpsStatusScreenState extends State<GpsStatusScreen>
           _buildStatusRow(
             icon: Icons.my_location_rounded,
             title: 'Location permission',
-            subtitle: 'Precise · Allow all the time',
-            badgeText: 'ALLOWED',
-            badgeBg: const Color(0xFFEFF6FF),
-            badgeColor: const Color(0xFF2563EB),
+            subtitle: _permissionDetail,
+            badgeText: _permissionLabel,
+            badgeBg: _gpsEnabled ? const Color(0xFFEFF6FF) : const Color(0xFFFEF2F2),
+            badgeColor: _gpsEnabled ? const Color(0xFF2563EB) : const Color(0xFFDC2626),
           ),
           const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
 
@@ -263,7 +324,7 @@ class _GpsStatusScreenState extends State<GpsStatusScreen>
           _buildStatusRow(
             icon: Icons.access_time_rounded,
             title: 'Last successful update',
-            subtitle: 'Today, 8:07 AM',
+            subtitle: _lastUpdateLabel,
           ),
           const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
 

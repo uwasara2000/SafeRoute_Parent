@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../../core/constants/app_colors.dart';
 import '../models/student_roster_item.dart';
@@ -8,7 +9,7 @@ class StudentRosterScreen extends StatefulWidget {
 
   const StudentRosterScreen({
     super.key,
-    this.tripId = 'route_08',
+    this.tripId = 'route_07',
   });
 
   @override
@@ -17,6 +18,7 @@ class StudentRosterScreen extends StatefulWidget {
 
 class _StudentRosterScreenState extends State<StudentRosterScreen> {
   final RosterService _rosterService = RosterService();
+  StreamSubscription<List<StudentRosterItem>>? _rosterSub;
   List<StudentRosterItem> _roster = [];
   bool _isLoading = true;
   String _activeFilter = 'All'; // All, Waiting, Boarded, Absent
@@ -27,13 +29,22 @@ class _StudentRosterScreenState extends State<StudentRosterScreen> {
     _loadRoster();
   }
 
+  @override
+  void dispose() {
+    _rosterSub?.cancel();
+    super.dispose();
+  }
+
   Future<void> _loadRoster() async {
-    final initial = _rosterService.getInitialRoster();
-    final synced = await _rosterService.syncAbsences(initial);
-    if (!mounted) return;
-    setState(() {
-      _roster = synced;
-      _isLoading = false;
+    await _rosterSub?.cancel();
+    final numMatch = RegExp(r'(\d{1,2})').firstMatch(widget.tripId);
+    final routeNumber = numMatch != null ? numMatch.group(1)!.padLeft(2, '0') : '07';
+    _rosterSub = _rosterService.watchRouteRoster(routeNumber: routeNumber).listen((items) {
+      if (!mounted) return;
+      setState(() {
+        _roster = items;
+        _isLoading = false;
+      });
     });
   }
 
@@ -88,7 +99,7 @@ class _StudentRosterScreenState extends State<StudentRosterScreen> {
               ),
             ),
             Text(
-              '$_boardedCount of ${_roster.length} Boarded • Route 08',
+              '$_boardedCount of ${_roster.length} Boarded • ${widget.tripId.replaceAll('_', ' ').toUpperCase()}',
               style: const TextStyle(
                 fontSize: 12,
                 color: AppColors.textSecondary,

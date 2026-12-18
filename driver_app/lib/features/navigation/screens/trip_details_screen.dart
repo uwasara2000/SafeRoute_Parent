@@ -217,6 +217,8 @@ class _TripDetailsScreenState extends State<TripDetailsScreen> {
           tripId: widget.tripId,
           shift: 'Morning',
           driverName: widget.driverName,
+          routeName: widget.routeName,
+          vehicleNumber: widget.vehicleNumber,
         ),
       ),
     );

@@ -33,10 +33,13 @@ class IncidentService {
       // 3. Create alert record visible in Admin Dashboard and Parent Alerts
       await _firestore.collection('alerts').add({
         'type': 'delay',
+        'audience': 'parent',
         'title': 'Trip Delay: $routeName (+$delayMinutes mins)',
         'description': '$reason${note != null && note.isNotEmpty ? ' - $note' : ''}',
+        'route': routeName,
         'tripId': tripId,
-        'priority': 'medium',
+        'priority': 'warning',
+        'isRead': false,
         'timestamp': FieldValue.serverTimestamp(),
       });
     } catch (_) {}
@@ -67,13 +70,16 @@ class IncidentService {
         'timestamp': FieldValue.serverTimestamp(),
       });
 
-      // Also create urgent platform alert for Admin
+      // Also create urgent platform alert for Admin & Parents
       await _firestore.collection('alerts').add({
         'type': 'emergency',
+        'audience': 'parent',
         'title': 'EMERGENCY: $vehicleNumber ($driverName)',
         'description': '$emergencyType: ${details ?? 'Immediate assistance requested'}',
+        'vehicleNumber': vehicleNumber,
         'priority': 'critical',
         'tripId': tripId,
+        'isRead': false,
         'timestamp': FieldValue.serverTimestamp(),
       });
     } catch (_) {}

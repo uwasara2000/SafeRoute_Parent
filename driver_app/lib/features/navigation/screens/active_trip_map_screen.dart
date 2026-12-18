@@ -8,12 +8,16 @@ class ActiveTripMapScreen extends StatefulWidget {
   final String tripId;
   final String shift;
   final String driverName;
+  final String routeName;
+  final String vehicleNumber;
 
   const ActiveTripMapScreen({
     super.key,
     required this.tripId,
     required this.shift,
     required this.driverName,
+    this.routeName = 'Route 07 • Lake Road',
+    this.vehicleNumber = 'NB-4578',
   });
 
   @override
@@ -81,8 +85,8 @@ class _ActiveTripMapScreenState extends State<ActiveTripMapScreen> {
         markerId: const MarkerId('driver_bus'),
         position: _currentPosition,
         icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueCyan),
-        infoWindow: const InfoWindow(
-          title: 'Fleet #NB-4821',
+        infoWindow: InfoWindow(
+          title: 'Fleet #${widget.vehicleNumber}',
           snippet: 'School Bus • Live Broadcasting',
         ),
       ),
@@ -211,16 +215,16 @@ class _ActiveTripMapScreenState extends State<ActiveTripMapScreen> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'Route 08 Navigation',
-              style: TextStyle(
+            Text(
+              '${widget.routeName.split('•').first.trim()} Navigation',
+              style: const TextStyle(
                 fontSize: 16,
                 fontWeight: FontWeight.bold,
                 color: AppColors.textPrimary,
               ),
             ),
             Text(
-              '${widget.shift} Shift • NB-4821',
+              '${widget.shift} Shift • ${widget.vehicleNumber}',
               style: const TextStyle(
                 fontSize: 12,
                 color: AppColors.textSecondary,
@@ -391,9 +395,9 @@ class _ActiveTripMapScreenState extends State<ActiveTripMapScreen> {
                         onPressed: () {
                           Navigator.of(context).push(
                             MaterialPageRoute(
-                              builder: (_) => const ReportDelayScreen(
-                                tripId: 'route_08',
-                                routeName: 'Route 08',
+                              builder: (_) => ReportDelayScreen(
+                                tripId: widget.tripId,
+                                routeName: widget.routeName,
                               ),
                             ),
                           );

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../navigation/services/driver_location_service.dart';
 import '../services/incident_service.dart';
 
 class EmergencyAlertScreen extends StatefulWidget {
@@ -214,13 +215,14 @@ class _EmergencyAlertScreenState extends State<EmergencyAlertScreen>
 
   Future<void> _sendEmergencyReport(String category, String note) async {
     try {
+      final gps = await DriverLocationService().getCurrentGpsLocation();
       await _incidentService.reportEmergency(
         tripId: widget.tripId,
         driverName: widget.driverName,
         vehicleNumber: widget.vehicleNumber,
         emergencyType: category,
-        latitude: 6.8906,
-        longitude: 79.8890,
+        latitude: gps?.latitude ?? 6.8906,
+        longitude: gps?.longitude ?? 79.8890,
         details: note,
       );
     } catch (_) {

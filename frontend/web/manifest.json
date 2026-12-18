@@ -1,6 +1,6 @@
 {
-    "name": "parent_app",
-    "short_name": "parent_app",
+    "name": "track_my_kid_app",
+    "short_name": "track_my_kid_app",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",

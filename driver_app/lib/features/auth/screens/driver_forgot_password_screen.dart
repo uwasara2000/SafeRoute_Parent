@@ -410,3 +410,4 @@ class _PressableScaleState extends State<_PressableScale> {
     );
   }
 }
+

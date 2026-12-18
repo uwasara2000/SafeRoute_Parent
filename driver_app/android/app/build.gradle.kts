@@ -12,9 +12,7 @@ val localPropertiesFile = rootProject.file("local.properties")
 if (localPropertiesFile.exists()) {
     localProperties.load(localPropertiesFile.inputStream())
 }
-val defaultMapsKey = "AIzaSyADXNlLD6sAjltVx7ex7dspX2XcWJYB94s"
-val configuredKey: String = localProperties.getProperty("MAPS_API_KEY") ?: ""
-val mapsApiKey: String = if (configuredKey.isNotBlank()) configuredKey else defaultMapsKey
+val mapsApiKey: String = localProperties.getProperty("MAPS_API_KEY") ?: ""
 
 android {
     namespace = "com.example.driver_app"

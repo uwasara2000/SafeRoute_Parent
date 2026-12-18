@@ -1,4 +1,4 @@
-package com.example.parent_app
+package com.example.track_my_kid_app
 
 import io.flutter.embedding.android.FlutterActivity
 

@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../home/screens/driver_dashboard_screen.dart';
 import '../../navigation/screens/driver_trips_screen.dart';
 import '../../incidents/screens/driver_notifications_screen.dart';
 import '../../profile/screens/driver_profile_screen.dart';
+import '../models/student_roster_item.dart';
+import '../services/roster_service.dart';
 
 class DriverStudentItem {
   final String id;
@@ -12,7 +15,8 @@ class DriverStudentItem {
   final String stopName;
   final Color avatarBg;
   final Color avatarText;
-  String status; // 'BOARDED', 'EXPECTED', 'ABSENT'
+  String status; // 'BOARDED', 'EXPECTED', 'ABSENT', 'DROPPED_OFF'
+  final StudentRosterItem? rosterItem;
 
   DriverStudentItem({
     required this.id,
@@ -23,6 +27,7 @@ class DriverStudentItem {
     required this.avatarBg,
     required this.avatarText,
     required this.status,
+    this.rosterItem,
   });
 }
 
@@ -40,82 +45,84 @@ class DriverStudentsScreen extends StatefulWidget {
 
 class _DriverStudentsScreenState extends State<DriverStudentsScreen> {
   final int _currentNavIndex = 2;
+  final RosterService _rosterService = RosterService();
+  StreamSubscription<List<StudentRosterItem>>? _rosterSubscription;
   String _activeFilter = 'All'; // All, Expected, Boarded, Absent
   final TextEditingController _searchController = TextEditingController();
 
-  final List<DriverStudentItem> _students = [
-    DriverStudentItem(
-      id: 's1',
-      name: 'Maya Perera',
-      initials: 'MP',
-      grade: 'Grade 4A',
-      stopName: 'Lake Road',
-      avatarBg: const Color(0xFFFFEDD5),
-      avatarText: const Color(0xFFC2410C),
-      status: 'BOARDED',
-    ),
-    DriverStudentItem(
-      id: 's2',
-      name: 'Nimal Silva',
-      initials: 'NS',
-      grade: 'Grade 5B',
-      stopName: 'Temple Junction',
-      avatarBg: const Color(0xFFDBEAFE),
-      avatarText: const Color(0xFF1D4ED8),
-      status: 'EXPECTED',
-    ),
-    DriverStudentItem(
-      id: 's3',
-      name: 'Amaya Fernando',
-      initials: 'AF',
-      grade: 'Grade 3A',
-      stopName: 'Park Avenue',
-      avatarBg: const Color(0xFFF3E8FF),
-      avatarText: const Color(0xFF7E22CE),
-      status: 'ABSENT',
-    ),
-    DriverStudentItem(
-      id: 's4',
-      name: 'Kavin Raj',
-      initials: 'KR',
-      grade: 'Grade 6C',
-      stopName: 'Lake Road',
-      avatarBg: const Color(0xFFD1FAE5),
-      avatarText: const Color(0xFF0D9488),
-      status: 'EXPECTED',
-    ),
-    DriverStudentItem(
-      id: 's5',
-      name: 'Tharindu Jayasuriya',
-      initials: 'TJ',
-      grade: 'Grade 7A',
-      stopName: 'Kirulapone',
-      avatarBg: const Color(0xFFFEF3C7),
-      avatarText: const Color(0xFFB45309),
-      status: 'BOARDED',
-    ),
-    DriverStudentItem(
-      id: 's6',
-      name: 'Senuri Perera',
-      initials: 'SP',
-      grade: 'Grade 4D',
-      stopName: 'Nugegoda',
-      avatarBg: const Color(0xFFE0E7FF),
-      avatarText: const Color(0xFF4338CA),
-      status: 'BOARDED',
-    ),
+  List<DriverStudentItem> _students = [];
+  List<StudentRosterItem> _rawRoster = [];
+
+  static const List<List<Color>> _avatarPalette = [
+    [Color(0xFFFFEDD5), Color(0xFFC2410C)],
+    [Color(0xFFDBEAFE), Color(0xFF1D4ED8)],
+    [Color(0xFFF3E8FF), Color(0xFF7E22CE)],
+    [Color(0xFFD1FAE5), Color(0xFF0D9488)],
+    [Color(0xFFFEF3C7), Color(0xFFB45309)],
+    [Color(0xFFE0E7FF), Color(0xFF4338CA)],
   ];
 
   @override
+  void initState() {
+    super.initState();
+    _rosterSubscription = _rosterService.watchRouteRoster(routeNumber: '07').listen((items) {
+      if (!mounted) return;
+      setState(() {
+        _rawRoster = items;
+        _students = List.generate(items.length, (i) {
+          final item = items[i];
+          final palette = _avatarPalette[i % _avatarPalette.length];
+          return DriverStudentItem(
+            id: item.id,
+            name: item.name,
+            initials: _computeInitials(item.name),
+            grade: item.grade,
+            stopName: item.stopName,
+            avatarBg: palette[0],
+            avatarText: palette[1],
+            status: _toUiStatus(item.status),
+            rosterItem: item,
+          );
+        });
+      });
+    });
+  }
+
+  String _computeInitials(String name) {
+    final parts = name.trim().split(RegExp(r'\s+'));
+    if (parts.length >= 2 && parts[0].isNotEmpty && parts[1].isNotEmpty) {
+      return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
+    }
+    if (name.trim().length >= 2) {
+      return name.trim().substring(0, 2).toUpperCase();
+    }
+    return name.trim().isNotEmpty ? name.trim()[0].toUpperCase() : 'ST';
+  }
+
+  String _toUiStatus(String rosterStatus) {
+    switch (rosterStatus.toLowerCase()) {
+      case 'boarded':
+        return 'BOARDED';
+      case 'dropped_off':
+        return 'DROPPED_OFF';
+      case 'absent':
+        return 'ABSENT';
+      default:
+        return 'EXPECTED';
+    }
+  }
+
+  @override
   void dispose() {
+    _rosterSubscription?.cancel();
     _searchController.dispose();
     super.dispose();
   }
 
-  int get _expectedCount => 24;
+  int get _expectedCount => _students.length;
   int get _boardedCount =>
-      18 + _students.where((s) => s.status == 'BOARDED').length - 3;
-  int get _absentCount => 2;
+      _students.where((s) => s.status == 'BOARDED' || s.status == 'DROPPED_OFF').length;
+  int get _absentCount => _students.where((s) => s.status == 'ABSENT').length;
 
   List<DriverStudentItem> get _filteredStudents {
     final query = _searchController.text.trim().toLowerCase();
@@ -128,21 +135,52 @@ class _DriverStudentsScreenState extends State<DriverStudentsScreen> {
 
       if (_activeFilter == 'All') return true;
       if (_activeFilter == 'Expected') return student.status == 'EXPECTED';
-      if (_activeFilter == 'Boarded') return student.status == 'BOARDED';
+      if (_activeFilter == 'Boarded') {
+        return student.status == 'BOARDED' || student.status == 'DROPPED_OFF';
+      }
       if (_activeFilter == 'Absent') return student.status == 'ABSENT';
       return true;
     }).toList();
   }
 
-  void _boardStudent(DriverStudentItem student) {
+  Future<void> _boardStudent(DriverStudentItem student) async {
     setState(() {
       student.status = 'BOARDED';
     });
+    if (student.rosterItem != null) {
+      await _rosterService.updateStudentStatus(
+        tripId: 'route_07',
+        student: student.rosterItem!,
+        newStatus: 'boarded',
+      );
+    }
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('${student.name} marked as Boarded.'),
+        content: Text('${student.name} marked as Boarded. Parent notified!'),
         backgroundColor: const Color(0xFF10B981),
-        duration: const Duration(milliseconds: 1200),
+        duration: const Duration(milliseconds: 1400),
+      ),
+    );
+  }
+
+  Future<void> _dropOffStudent(DriverStudentItem student) async {
+    setState(() {
+      student.status = 'DROPPED_OFF';
+    });
+    if (student.rosterItem != null) {
+      await _rosterService.updateStudentStatus(
+        tripId: 'route_07',
+        student: student.rosterItem!,
+        newStatus: 'dropped_off',
+      );
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('${student.name} marked as Dropped Off safely.'),
+        backgroundColor: const Color(0xFF2563EB),
+        duration: const Duration(milliseconds: 1400),
       ),
     );
   }
@@ -290,8 +328,14 @@ class _DriverStudentsScreenState extends State<DriverStudentsScreen> {
               width: double.infinity,
               height: 48,
               child: ElevatedButton(
-                onPressed: () {
+                onPressed: () async {
                   Navigator.pop(ctx);
+                  await _rosterService.completeBusReconciliation(
+                    tripId: 'route_07',
+                    roster: _rawRoster,
+                    driverName: widget.driverName,
+                  );
+                  if (!mounted) return;
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(
                       content: Text('Reconciliation confirmed. Trip safely finalized!'),
@@ -680,22 +724,63 @@ class _DriverStudentsScreenState extends State<DriverStudentsScreen> {
   }
 
   Widget _buildStudentStatusTrailing(DriverStudentItem student) {
-    if (student.status == 'BOARDED') {
+    if (student.status == 'DROPPED_OFF') {
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
-          color: const Color(0xFFDCFCE7),
+          color: const Color(0xFFEFF6FF),
           borderRadius: BorderRadius.circular(8),
         ),
         child: const Text(
-          'BOARDED',
+          'DROPPED OFF',
           style: TextStyle(
             fontSize: 11,
             fontWeight: FontWeight.bold,
             letterSpacing: 0.5,
-            color: Color(0xFF15803D),
+            color: Color(0xFF2563EB),
           ),
         ),
+      );
+    } else if (student.status == 'BOARDED') {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: const Color(0xFFDCFCE7),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: const Text(
+              'BOARDED',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 0.5,
+                color: Color(0xFF15803D),
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          SizedBox(
+            height: 28,
+            child: OutlinedButton(
+              onPressed: () => _dropOffStudent(student),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFF2563EB),
+                side: const BorderSide(color: Color(0xFFBFDBFE)),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+              child: const Text(
+                'Drop Off',
+                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ),
+        ],
       );
     } else if (student.status == 'ABSENT') {
       return Container(
