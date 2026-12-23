@@ -291,8 +291,43 @@ class _ActiveTripMapScreenState extends State<ActiveTripMapScreen> {
             onMapCreated: (ctrl) => _mapController = ctrl,
             polylines: _polylines,
             markers: _markers,
+            myLocationEnabled: _hasGpsLock,
             myLocationButtonEnabled: false,
             zoomControlsEnabled: false,
+          ),
+
+          // Map Recenter & Zoom Controls
+          Positioned(
+            right: 16,
+            bottom: 185,
+            child: Column(
+              children: [
+                FloatingActionButton.small(
+                  heroTag: 'driver_recenter_btn',
+                  backgroundColor: Colors.white,
+                  onPressed: () {
+                    _mapController?.animateCamera(
+                      CameraUpdate.newLatLngZoom(_currentPosition, 16.0),
+                    );
+                  },
+                  child: const Icon(Icons.my_location_rounded, color: AppColors.primaryTeal),
+                ),
+                const SizedBox(height: 8),
+                FloatingActionButton.small(
+                  heroTag: 'driver_zoom_in_btn',
+                  backgroundColor: Colors.white,
+                  onPressed: () => _mapController?.animateCamera(CameraUpdate.zoomIn()),
+                  child: const Icon(Icons.add, color: AppColors.textPrimary),
+                ),
+                const SizedBox(height: 8),
+                FloatingActionButton.small(
+                  heroTag: 'driver_zoom_out_btn',
+                  backgroundColor: Colors.white,
+                  onPressed: () => _mapController?.animateCamera(CameraUpdate.zoomOut()),
+                  child: const Icon(Icons.remove, color: AppColors.textPrimary),
+                ),
+              ],
+            ),
           ),
 
           // 2. Broadcast Status Floating Bar

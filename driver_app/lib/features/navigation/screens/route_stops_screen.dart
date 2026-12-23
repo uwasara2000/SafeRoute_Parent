@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
+import '../services/driver_location_service.dart';
 
 class RouteStopsScreen extends StatefulWidget {
   final String routeName;
@@ -21,6 +23,20 @@ class _RouteStopsScreenState extends State<RouteStopsScreen>
   late AnimationController _animController;
   late Animation<double> _fadeAnimation;
   late Animation<Offset> _slideAnimation;
+  GoogleMapController? _mapController;
+
+  static const List<Map<String, dynamic>> _routeStops = [
+    {'name': 'Nawala Road stop', 'lat': 6.8906, 'lng': 79.8890, 'students': 4},
+    {'name': 'Open University stop', 'lat': 6.8860, 'lng': 79.8885, 'students': 6},
+    {'name': 'Nugegoda Junction stop', 'lat': 6.8745, 'lng': 79.8920, 'students': 3},
+    {'name': 'Kirulapone stop', 'lat': 6.8722, 'lng': 79.8850, 'students': 4},
+    {'name': 'Havelock Town stop', 'lat': 6.8770, 'lng': 79.8780, 'students': 3},
+    {'name': 'Thimbirigasyaya stop', 'lat': 6.8850, 'lng': 79.8710, 'students': 4},
+    {'name': 'Colombo Central College', 'lat': 6.9030, 'lng': 79.8615, 'students': 0},
+  ];
+
+  late final Set<Marker> _stopMarkers;
+  late final Set<Polyline> _routePolylines;
 
   @override
   void initState() {
@@ -44,10 +60,52 @@ class _RouteStopsScreenState extends State<RouteStopsScreen>
     ));
 
     _animController.forward();
+    _initMapOverlays();
+  }
+
+  void _initMapOverlays() {
+    final routePoints = DriverLocationService.route08Waypoints
+        .map((wp) => LatLng(wp['lat']!, wp['lng']!))
+        .toList();
+
+    _routePolylines = {
+      Polyline(
+        polylineId: const PolylineId('route_preview_polyline'),
+        points: routePoints,
+        color: const Color(0xFF2563EB),
+        width: 5,
+        startCap: Cap.roundCap,
+        endCap: Cap.roundCap,
+        jointType: JointType.round,
+      ),
+    };
+
+    _stopMarkers = {
+      for (int i = 0; i < _routeStops.length; i++)
+        Marker(
+          markerId: MarkerId('preview_stop_$i'),
+          position: LatLng(
+            _routeStops[i]['lat'] as double,
+            _routeStops[i]['lng'] as double,
+          ),
+          icon: BitmapDescriptor.defaultMarkerWithHue(
+            i == 0
+                ? BitmapDescriptor.hueGreen
+                : i == _routeStops.length - 1
+                    ? BitmapDescriptor.hueRed
+                    : BitmapDescriptor.hueAzure,
+          ),
+          infoWindow: InfoWindow(
+            title: _routeStops[i]['name'] as String,
+            snippet: '${_routeStops[i]['students']} students',
+          ),
+        ),
+    };
   }
 
   @override
   void dispose() {
+    _mapController?.dispose();
     _animController.dispose();
     super.dispose();
   }
@@ -196,11 +254,11 @@ class _RouteStopsScreenState extends State<RouteStopsScreen>
   }
 
   // ---------------------------------------------------------------------------
-  // Map Preview Card
+  // Map Preview Card (Real Google Map)
   // ---------------------------------------------------------------------------
   Widget _buildMapCard() {
     return Container(
-      height: 190,
+      height: 230,
       width: double.infinity,
       decoration: BoxDecoration(
         color: const Color(0xFFE4ECE5),
@@ -218,17 +276,23 @@ class _RouteStopsScreenState extends State<RouteStopsScreen>
         borderRadius: BorderRadius.circular(20),
         child: Stack(
           children: [
-            // Custom Painter drawing the road grid, route, and nodes
-            Positioned.fill(
-              child: CustomPaint(
-                painter: _MapRoadsPainter(),
+            GoogleMap(
+              initialCameraPosition: const CameraPosition(
+                target: LatLng(6.8860, 79.8820),
+                zoom: 13.0,
               ),
+              markers: _stopMarkers,
+              polylines: _routePolylines,
+              myLocationButtonEnabled: false,
+              zoomControlsEnabled: true,
+              mapToolbarEnabled: false,
+              onMapCreated: (controller) => _mapController = controller,
             ),
 
-            // Top Left Floating Pill: Route 07 • 8 stops
+            // Top Left Floating Pill: Route • stops
             Positioned(
-              top: 14,
-              left: 14,
+              top: 12,
+              left: 12,
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
                 decoration: BoxDecoration(
@@ -242,87 +306,12 @@ class _RouteStopsScreenState extends State<RouteStopsScreen>
                     ),
                   ],
                 ),
-                child: const Text(
-                  'Route 07 · 8 stops',
-                  style: TextStyle(
+                child: Text(
+                  '${widget.routeName.split('•').first.trim()} · ${_routeStops.length} stops',
+                  style: const TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.bold,
                     color: Color(0xFF0F172A),
-                  ),
-                ),
-              ),
-            ),
-
-            // Bus Icon Bubble on the road
-            Positioned(
-              top: 26,
-              right: 64,
-              child: Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: const Color(0xFF2563EB),
-                  shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white, width: 2.5),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF2563EB).withValues(alpha: 0.4),
-                      blurRadius: 8,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
-                ),
-                child: const Icon(
-                  Icons.directions_bus_rounded,
-                  size: 18,
-                  color: Colors.white,
-                ),
-              ),
-            ),
-
-            // Waypoint node 2
-            Positioned(
-              top: 76,
-              left: 170,
-              child: Container(
-                width: 24,
-                height: 24,
-                decoration: BoxDecoration(
-                  color: const Color(0xFF0F223D),
-                  shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white, width: 2),
-                ),
-                alignment: Alignment.center,
-                child: const Text(
-                  '2',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-            ),
-
-            // Waypoint node 1
-            Positioned(
-              bottom: 46,
-              left: 82,
-              child: Container(
-                width: 24,
-                height: 24,
-                decoration: BoxDecoration(
-                  color: const Color(0xFF0F223D),
-                  shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white, width: 2),
-                ),
-                alignment: Alignment.center,
-                child: const Text(
-                  '1',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
                   ),
                 ),
               ),
@@ -635,62 +624,5 @@ class _StopTimelineItem {
     required this.stopNumber,
     this.isLast = false,
   });
-}
-
-/// Painter that renders map roads and the blue route path
-class _MapRoadsPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    // 1. Broad white roadway bands
-    final roadPaint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.9)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 32
-      ..strokeCap = StrokeCap.round;
-
-    final roadBorderPaint = Paint()
-      ..color = const Color(0xFFD1D5DB).withValues(alpha: 0.5)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 34
-      ..strokeCap = StrokeCap.round;
-
-    // Road 1: Diagonal cross
-    final path1 = Path()
-      ..moveTo(-20, size.height * 0.9)
-      ..lineTo(size.width + 30, size.height * 0.15);
-
-    // Road 2: Crossing curve
-    final path2 = Path()
-      ..moveTo(-10, size.height * 0.45)
-      ..quadraticBezierTo(
-        size.width * 0.4,
-        size.height * 0.55,
-        size.width + 20,
-        size.height * 0.3,
-      );
-
-    canvas.drawPath(path1, roadBorderPaint);
-    canvas.drawPath(path1, roadPaint);
-
-    canvas.drawPath(path2, roadBorderPaint);
-    canvas.drawPath(path2, roadPaint);
-
-    // 2. Blue Route Polyline
-    final routePaint = Paint()
-      ..color = const Color(0xFF2563EB)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 4.5
-      ..strokeCap = StrokeCap.round;
-
-    final routePath = Path()
-      ..moveTo(size.width * 0.28, size.height * 0.8)
-      ..lineTo(size.width * 0.52, size.height * 0.48)
-      ..lineTo(size.width * 0.65, size.height * 0.3);
-
-    canvas.drawPath(routePath, routePaint);
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
