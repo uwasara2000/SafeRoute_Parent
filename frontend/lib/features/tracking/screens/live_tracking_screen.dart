@@ -34,6 +34,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
 
   GoogleMapController? _mapController;
   StreamSubscription<BusLocation?>? _locationSubscription;
+  StreamSubscription<List<LatLng>>? _livePathSubscription;
   StreamSubscription<bool?>? _tripStatusSubscription;
   StreamSubscription<List<ChildModel>>? _childrenSubscription;
 
@@ -61,6 +62,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
   Marker? _busMarker;
   final Set<Marker> _stopMarkers = {};
   final Set<Polyline> _polylines = {};
+  List<LatLng> _liveDriverPath = const [];
   Timer? _statusTicker;
   Timer? _etaTicker;
 
@@ -125,6 +127,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
           _isLoadingTrip = true;
           _latestLocation = null;
           _busMarker = null;
+          _liveDriverPath = const [];
           _rideStatus = 'Waiting for live bus';
         });
 
@@ -135,6 +138,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
           _subscribeToTrip();
         } else {
           _locationSubscription?.cancel();
+          _livePathSubscription?.cancel();
           _tripStatusSubscription?.cancel();
         }
       },
@@ -155,6 +159,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
       _rideStatus = 'Waiting for live bus';
       _latestLocation = null;
       _busMarker = null;
+      _liveDriverPath = const [];
       _tripDetails = null;
       _isLoadingTrip = true;
       _tripError = null;
@@ -425,8 +430,10 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
 
   void _subscribeToTrip() {
     _locationSubscription?.cancel();
+    _livePathSubscription?.cancel();
     _tripStatusSubscription?.cancel();
     _locationSubscription = null;
+    _livePathSubscription = null;
     _tripStatusSubscription = null;
 
     if (_activeChild == null) return;
@@ -456,7 +463,17 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
           },
         );
 
-    // 2. Stream trip status
+    // 2. Stream driver's live travelled route path
+    _livePathSubscription = _trackingService
+        .watchLivePath(tripId)
+        .listen((points) {
+          if (!mounted) return;
+          setState(() {
+            _liveDriverPath = points;
+          });
+        });
+
+    // 3. Stream trip status
     _tripStatusSubscription = _trackingService
         .watchTripStatus(tripId)
         .listen(
@@ -1184,6 +1201,24 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
     return markers;
   }
 
+  Set<Polyline> _getAllPolylines() {
+    final polylines = Set<Polyline>.from(_polylines);
+    if (_liveDriverPath.length >= 2) {
+      polylines.add(
+        Polyline(
+          polylineId: const PolylineId('driver_live_path'),
+          points: _liveDriverPath,
+          color: const Color(0xFF0284C7),
+          width: 6,
+          startCap: Cap.roundCap,
+          endCap: Cap.roundCap,
+          jointType: JointType.round,
+        ),
+      );
+    }
+    return polylines;
+  }
+
   void _navigateToTab(int index) {
     if (index == 1) return;
     if (index == 0) {
@@ -1205,6 +1240,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
   @override
   void dispose() {
     _locationSubscription?.cancel();
+    _livePathSubscription?.cancel();
     _tripStatusSubscription?.cancel();
     _childrenSubscription?.cancel();
     _statusTicker?.cancel();
@@ -1301,7 +1337,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
                 zoom: 13.5,
               ),
               markers: _getAllMarkers(),
-              polylines: _polylines,
+              polylines: _getAllPolylines(),
               myLocationButtonEnabled: false,
               zoomControlsEnabled: false,
               mapToolbarEnabled: false,
@@ -1340,7 +1376,8 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
               ),
             ),
 
-          if (_registeredChildren.isEmpty || _tripError != null)
+          if (_registeredChildren.isEmpty ||
+              (_tripError != null && _latestLocation == null))
             Positioned(
               top: 72,
               left: 18,

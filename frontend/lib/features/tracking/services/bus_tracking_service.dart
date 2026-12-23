@@ -1,4 +1,5 @@
 import 'package:firebase_database/firebase_database.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
 
 import '../models/bus_location.dart';
 
@@ -26,6 +27,31 @@ class BusTrackingService {
         );
       }
       return location;
+    });
+  }
+
+  /// Listen to the driver's live travelled route path for a given trip
+  Stream<List<LatLng>> watchLivePath(String tripId) {
+    final ref = _database.ref('liveTrips/$tripId/path');
+
+    return ref.onValue.map((event) {
+      final value = event.snapshot.value;
+      if (value == null || value is! Map) return const <LatLng>[];
+
+      final entries = <({int updatedAt, LatLng point})>[];
+      for (final raw in value.values) {
+        if (raw is! Map) continue;
+        final lat = (raw['latitude'] as num?)?.toDouble();
+        final lng = (raw['longitude'] as num?)?.toDouble();
+        if (lat == null || lng == null) continue;
+        if (lat < -90 || lat > 90 || lng < -180 || lng > 180) continue;
+
+        final updatedAt = (raw['updatedAt'] as num?)?.toInt() ?? 0;
+        entries.add((updatedAt: updatedAt, point: LatLng(lat, lng)));
+      }
+
+      entries.sort((a, b) => a.updatedAt.compareTo(b.updatedAt));
+      return entries.map((e) => e.point).toList();
     });
   }
 
