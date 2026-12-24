@@ -92,6 +92,58 @@ class DriverLocationService {
     return movedMeters >= _minPathDistanceMeters;
   }
 
+  /// Emit a trip lifecycle event to Firebase Realtime Database for parent notifications
+  Future<void> emitTripEvent({
+    required String tripId,
+    required String type,
+    required String title,
+    required String description,
+    String? studentName,
+  }) async {
+    try {
+      final eventRef = _database.ref('liveTrips/$tripId/events').push();
+      await eventRef.set({
+        'id': eventRef.key ?? 'evt_${DateTime.now().millisecondsSinceEpoch}',
+        'type': type,
+        'title': title,
+        'description': description,
+        if (studentName != null && studentName.trim().isNotEmpty)
+          'studentName': studentName.trim(),
+        'timestamp': DateTime.now().millisecondsSinceEpoch,
+      });
+    } catch (_) {}
+  }
+
+  /// Notify parent when bus arrives near the house / pickup stop
+  Future<void> notifyNearHouse({
+    required String tripId,
+    required String stopName,
+  }) {
+    return emitTripEvent(
+      tripId: tripId,
+      type: 'BUS_ARRIVING_NEAR_HOUSE',
+      title: 'Bus Arriving Near House',
+      description: 'School bus has arrived near $stopName.',
+    );
+  }
+
+  /// Notify parent when driver picks up a student
+  Future<void> notifyStudentPickedUp({
+    required String tripId,
+    required String studentName,
+    String? stopName,
+  }) {
+    final locationSuffix =
+        stopName != null && stopName.trim().isNotEmpty ? ' at $stopName' : '';
+    return emitTripEvent(
+      tripId: tripId,
+      type: 'CHILD_BOARDED',
+      title: 'Student Picked Up',
+      description: '$studentName has been picked up$locationSuffix.',
+      studentName: studentName,
+    );
+  }
+
   /// Broadcast live location (and append to live path) in Realtime Database
   Future<void> broadcastLocation({
     required String tripId,
@@ -146,6 +198,7 @@ class DriverLocationService {
   /// Start streaming real phone GPS coordinates to Firebase
   Future<void> startLocationBroadcast({
     required String tripId,
+    String? driverName,
     Function(BusLocation)? onLocationUpdated,
     Function(String message)? onError,
     bool clearExistingPath = true,
@@ -165,6 +218,14 @@ class DriverLocationService {
         _lastPathLat = null;
         _lastPathLng = null;
         await _database.ref('liveTrips/$tripId/path').remove();
+        final name =
+            driverName != null && driverName.trim().isNotEmpty ? driverName.trim() : 'Driver';
+        await emitTripEvent(
+          tripId: tripId,
+          type: 'TRIP_STARTED',
+          title: 'Route Started',
+          description: '$name started the school bus route.',
+        );
       }
       await _database.ref('liveTrips/$tripId/active').set(true);
     } catch (_) {}
@@ -243,13 +304,24 @@ class DriverLocationService {
   }
 
   /// Stop broadcasting when trip ends
-  Future<void> stopLocationBroadcast(String tripId) async {
+  Future<void> stopLocationBroadcast(
+    String tripId, {
+    String? driverName,
+  }) async {
     await pauseLocationBroadcast();
     _lastPathLat = null;
     _lastPathLng = null;
 
     try {
       await _database.ref('liveTrips/$tripId/active').set(false);
+      final name =
+          driverName != null && driverName.trim().isNotEmpty ? driverName.trim() : 'Driver';
+      await emitTripEvent(
+        tripId: tripId,
+        type: 'TRIP_ENDED',
+        title: 'Route Ended',
+        description: '$name ended the school bus route safely.',
+      );
       await _firestore.collection('trips').doc(tripId).set({
         'status': 'completed',
         'completedAt': FieldValue.serverTimestamp(),

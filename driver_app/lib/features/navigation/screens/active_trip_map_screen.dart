@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import '../../../core/constants/app_colors.dart';
 import '../services/driver_location_service.dart';
 import '../../incidents/screens/report_delay_screen.dart';
+import '../../roster/screens/driver_students_screen.dart';
 
 class ActiveTripMapScreen extends StatefulWidget {
   final String tripId;
@@ -30,6 +32,8 @@ class _ActiveTripMapScreenState extends State<ActiveTripMapScreen> {
   double _currentSpeedKmH = 0.0;
   int _currentStopIndex = 0;
   final List<LatLng> _liveTrailPoints = [];
+  final Set<int> _notifiedNearStopIndices = {};
+  static const double _nearStopThresholdMeters = 250.0;
 
   final List<Map<String, dynamic>> _stops = [
     {'name': 'Lake Road stop', 'lat': 6.8906, 'lng': 79.8890, 'students': 4},
@@ -135,6 +139,7 @@ class _ActiveTripMapScreenState extends State<ActiveTripMapScreen> {
   Future<void> _startLiveBroadcast({required bool clearExistingPath}) async {
     await _locationService.startLocationBroadcast(
       tripId: widget.tripId,
+      driverName: widget.driverName,
       clearExistingPath: clearExistingPath,
       onLocationUpdated: (busLoc) {
         if (!mounted) return;
@@ -152,6 +157,8 @@ class _ActiveTripMapScreenState extends State<ActiveTripMapScreen> {
           _polylines = _buildPolylines();
           _markers = _buildMarkers();
         });
+
+        _checkNearStopProximity(nextPos);
 
         _mapController?.animateCamera(
           firstFix
@@ -190,13 +197,59 @@ class _ActiveTripMapScreenState extends State<ActiveTripMapScreen> {
     }
   }
 
-  void _advanceToNextStop() {
+  void _checkNearStopProximity(LatLng busPos) {
+    // Check pickup stops (all except final school destination)
+    for (int i = 0; i < _stops.length - 1; i++) {
+      if (_notifiedNearStopIndices.contains(i)) continue;
+      final stop = _stops[i];
+      final distance = Geolocator.distanceBetween(
+        busPos.latitude,
+        busPos.longitude,
+        stop['lat'] as double,
+        stop['lng'] as double,
+      );
+      if (distance <= _nearStopThresholdMeters) {
+        _notifiedNearStopIndices.add(i);
+        _locationService.notifyNearHouse(
+          tripId: widget.tripId,
+          stopName: stop['name'] as String,
+        );
+      }
+    }
+  }
+
+  Future<void> _notifyNearCurrentStop() async {
+    final stopName = _stops[_currentStopIndex]['name'] as String;
+    _notifiedNearStopIndices.add(_currentStopIndex);
+    await _locationService.notifyNearHouse(
+      tripId: widget.tripId,
+      stopName: stopName,
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Sent "Arrived near $stopName" notification to parents.'),
+        backgroundColor: const Color(0xFFD97706),
+      ),
+    );
+  }
+
+  Future<void> _advanceToNextStop() async {
+    final arrivedStopName = _stops[_currentStopIndex]['name'] as String;
+    if (_notifiedNearStopIndices.add(_currentStopIndex)) {
+      await _locationService.notifyNearHouse(
+        tripId: widget.tripId,
+        stopName: arrivedStopName,
+      );
+    }
+    if (!mounted) return;
+
     if (_currentStopIndex < _stops.length - 1) {
       _currentStopIndex++;
       _refreshMapOverlays();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Arrived at ${_stops[_currentStopIndex]['name']}'),
+          content: Text('Arrived at $arrivedStopName • Next: ${_stops[_currentStopIndex]['name']}'),
           backgroundColor: AppColors.primaryTeal,
         ),
       );
@@ -221,7 +274,10 @@ class _ActiveTripMapScreenState extends State<ActiveTripMapScreen> {
           ElevatedButton(
             onPressed: () async {
               Navigator.pop(ctx);
-              await _locationService.stopLocationBroadcast(widget.tripId);
+              await _locationService.stopLocationBroadcast(
+                widget.tripId,
+                driverName: widget.driverName,
+              );
               if (mounted) {
                 Navigator.pop(context, false);
               }
@@ -299,7 +355,7 @@ class _ActiveTripMapScreenState extends State<ActiveTripMapScreen> {
           // Map Recenter & Zoom Controls
           Positioned(
             right: 16,
-            bottom: 185,
+            bottom: 225,
             child: Column(
               children: [
                 FloatingActionButton.small(
@@ -459,10 +515,50 @@ class _ActiveTripMapScreenState extends State<ActiveTripMapScreen> {
                   ),
                   const SizedBox(height: 14),
 
-                  // Action Buttons Row
+                  // Quick Notification Actions Row (Near House, Pick Student, Delay)
                   Row(
                     children: [
-                      // Delay Button
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _notifyNearCurrentStop,
+                          icon: const Icon(Icons.home_rounded, size: 17),
+                          label: const Text('Near House'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFFD97706),
+                            side: const BorderSide(color: Color(0xFFFDE68A)),
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => DriverStudentsScreen(
+                                  driverName: widget.driverName,
+                                  tripId: widget.tripId,
+                                ),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.how_to_reg_rounded, size: 17),
+                          label: const Text('Pick Student'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppColors.primaryTeal,
+                            side: const BorderSide(color: Color(0xFFA7F3D0)),
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
                       OutlinedButton.icon(
                         onPressed: () {
                           Navigator.of(context).push(
@@ -474,47 +570,48 @@ class _ActiveTripMapScreenState extends State<ActiveTripMapScreen> {
                             ),
                           );
                         },
-                        icon: const Icon(Icons.timer_outlined, size: 18),
+                        icon: const Icon(Icons.timer_outlined, size: 17),
                         label: const Text('Delay'),
                         style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFFD97706),
-                          side: const BorderSide(color: Color(0xFFFDE68A)),
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          foregroundColor: const Color(0xFF64748B),
+                          side: const BorderSide(color: Color(0xFFE2E8F0)),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(10),
                           ),
                         ),
                       ),
-                      const SizedBox(width: 10),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
 
-                      // Next Stop Reached / Complete Button
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          onPressed: _advanceToNextStop,
-                          icon: Icon(
-                            _currentStopIndex < _stops.length - 1
-                                ? Icons.check_circle_outline_rounded
-                                : Icons.flag_rounded,
-                            size: 20,
-                          ),
-                          label: Text(
-                            _currentStopIndex < _stops.length - 1
-                                ? 'Arrived at Stop'
-                                : 'Complete Trip',
-                            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-                          ),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.primaryTeal,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                            elevation: 0,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                          ),
+                  // Primary Trip Action Button (Arrived at Stop / Complete Trip)
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      onPressed: _advanceToNextStop,
+                      icon: Icon(
+                        _currentStopIndex < _stops.length - 1
+                            ? Icons.check_circle_outline_rounded
+                            : Icons.flag_rounded,
+                        size: 20,
+                      ),
+                      label: Text(
+                        _currentStopIndex < _stops.length - 1
+                            ? 'Arrived at Stop'
+                            : 'Complete Trip',
+                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.primaryTeal,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
                         ),
                       ),
-                    ],
+                    ),
                   ),
                 ],
               ),

@@ -1,8 +1,10 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_database/firebase_database.dart';
 import '../models/student_roster_item.dart';
 
 class RosterService {
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  final FirebaseDatabase _database = FirebaseDatabase.instance;
 
   // Default Roster for Route 08 (Nawala to Royal College)
   List<StudentRosterItem> getInitialRoster() {
@@ -126,6 +128,17 @@ class RosterService {
         'status': newStatus,
         'timestamp': FieldValue.serverTimestamp(),
       });
+      if (newStatus.toLowerCase() == 'boarded') {
+        final eventRef = _database.ref('liveTrips/$tripId/events').push();
+        await eventRef.set({
+          'id': eventRef.key ?? 'evt_${DateTime.now().millisecondsSinceEpoch}',
+          'type': 'CHILD_BOARDED',
+          'title': 'Student Picked Up',
+          'description': '${student.name} has been picked up at ${student.stopName}.',
+          'studentName': student.name,
+          'timestamp': DateTime.now().millisecondsSinceEpoch,
+        });
+      }
     } catch (_) {}
   }
 }

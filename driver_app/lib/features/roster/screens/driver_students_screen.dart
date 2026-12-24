@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../home/screens/driver_dashboard_screen.dart';
 import '../../navigation/screens/driver_trips_screen.dart';
+import '../../navigation/services/driver_location_service.dart';
 import '../../incidents/screens/driver_notifications_screen.dart';
 import '../../profile/screens/driver_profile_screen.dart';
 
@@ -28,10 +30,12 @@ class DriverStudentItem {
 
 class DriverStudentsScreen extends StatefulWidget {
   final String driverName;
+  final String tripId;
 
   const DriverStudentsScreen({
     super.key,
     this.driverName = 'Dilan',
+    this.tripId = 'route_08',
   });
 
   @override
@@ -40,6 +44,8 @@ class DriverStudentsScreen extends StatefulWidget {
 
 class _DriverStudentsScreenState extends State<DriverStudentsScreen> {
   final int _currentNavIndex = 2;
+  final DriverLocationService _locationService = DriverLocationService();
+  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
   String _activeFilter = 'All'; // All, Expected, Boarded, Absent
   final TextEditingController _searchController = TextEditingController();
 
@@ -134,15 +140,34 @@ class _DriverStudentsScreenState extends State<DriverStudentsScreen> {
     }).toList();
   }
 
-  void _boardStudent(DriverStudentItem student) {
+  Future<void> _boardStudent(DriverStudentItem student) async {
     setState(() {
       student.status = 'BOARDED';
     });
+
+    await _locationService.notifyStudentPickedUp(
+      tripId: widget.tripId,
+      studentName: student.name,
+      stopName: student.stopName,
+    );
+
+    try {
+      await _firestore.collection('boardingEvents').add({
+        'tripId': widget.tripId,
+        'studentId': student.id,
+        'studentName': student.name,
+        'stopName': student.stopName,
+        'status': 'boarded',
+        'timestamp': FieldValue.serverTimestamp(),
+      });
+    } catch (_) {}
+
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('${student.name} marked as Boarded.'),
+        content: Text('${student.name} marked as Boarded & parent notified.'),
         backgroundColor: const Color(0xFF10B981),
-        duration: const Duration(milliseconds: 1200),
+        duration: const Duration(milliseconds: 1400),
       ),
     );
   }
