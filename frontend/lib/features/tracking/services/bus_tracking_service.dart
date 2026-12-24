@@ -2,6 +2,7 @@ import 'package:firebase_database/firebase_database.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 
 import '../models/bus_location.dart';
+import '../models/trip_event.dart';
 
 class BusTrackingService {
   final FirebaseDatabase _database;
@@ -52,6 +53,50 @@ class BusTrackingService {
 
       entries.sort((a, b) => a.updatedAt.compareTo(b.updatedAt));
       return entries.map((e) => e.point).toList();
+    });
+  }
+
+  /// Listen to real-time trip events (started, near house, boarded, ended)
+  Stream<List<TripEvent>> watchTripEvents(String tripId) {
+    final ref = _database.ref('liveTrips/$tripId/events');
+
+    return ref.onValue.map((event) {
+      final value = event.snapshot.value;
+      if (value == null) return const <TripEvent>[];
+
+      final rawItems = <Map<String, dynamic>>[];
+      if (value is Map) {
+        for (final entry in value.entries) {
+          final item = entry.value;
+          if (item is Map) {
+            final map = Map<String, dynamic>.from(
+              item.map((k, v) => MapEntry(k.toString(), v)),
+            );
+            map.putIfAbsent('id', () => entry.key.toString());
+            rawItems.add(map);
+          }
+        }
+      } else if (value is List) {
+        for (final item in value) {
+          if (item is Map) {
+            rawItems.add(
+              Map<String, dynamic>.from(
+                item.map((k, v) => MapEntry(k.toString(), v)),
+              ),
+            );
+          }
+        }
+      }
+
+      final events = rawItems.map(TripEvent.fromMap).toList()
+        ..sort((left, right) {
+          final leftTime = left.timestamp;
+          final rightTime = right.timestamp;
+          if (leftTime == null) return 1;
+          if (rightTime == null) return -1;
+          return rightTime.compareTo(leftTime);
+        });
+      return events;
     });
   }
 

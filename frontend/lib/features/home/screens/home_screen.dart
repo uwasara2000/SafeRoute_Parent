@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -6,9 +8,11 @@ import '../../../core/constants/app_colors.dart';
 import '../../children/models/child_model.dart';
 import '../../children/screens/my_children_screen.dart';
 import '../../children/services/children_service.dart';
+import '../../tracking/models/trip_event.dart';
 import '../../tracking/screens/live_tracking_screen.dart';
 import '../../history/screens/journey_history_screen.dart';
 import '../../alerts/screens/alerts_screen.dart';
+import '../../alerts/services/parent_notification_service.dart';
 import '../../profile/screens/profile_screen.dart';
 
 /// Screen: Parent Home Screen matching the design screenshot
@@ -25,6 +29,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final ChildrenService _childrenService = ChildrenService();
   final PageController _cardsPageController = PageController();
   late Stream<List<ChildModel>> _childrenStream;
+  StreamSubscription<TripEvent>? _notificationSubscription;
 
   int _selectedNavIndex = 0;
   int _activeCardIndex = 0;
@@ -40,10 +45,24 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     _childrenStream = _childrenService.getChildrenStream();
     _loadParentProfile();
+    ParentNotificationService.instance.start();
+    _notificationSubscription = ParentNotificationService.instance.onNewEvent
+        .listen((event) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('${event.title}: ${event.description}'),
+              backgroundColor: AppColors.primaryTeal,
+              behavior: SnackBarBehavior.floating,
+              duration: const Duration(seconds: 4),
+            ),
+          );
+        });
   }
 
   @override
   void dispose() {
+    _notificationSubscription?.cancel();
     _cardsPageController.dispose();
     super.dispose();
   }

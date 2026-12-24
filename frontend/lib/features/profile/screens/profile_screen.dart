@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/widgets/parent_bottom_navigation.dart';
 import '../../alerts/screens/alerts_screen.dart';
+import '../../alerts/services/parent_notification_service.dart';
 import '../../history/screens/journey_history_screen.dart';
 import '../../home/screens/home_screen.dart';
 import '../../tracking/screens/live_tracking_screen.dart';
@@ -40,6 +41,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Future<void> _signOut() async {
     setState(() => _isSigningOut = true);
     try {
+      await ParentNotificationService.instance.stop();
       await FirebaseAuth.instance.signOut();
       if (!mounted) return;
       Navigator.of(context).pushAndRemoveUntil(

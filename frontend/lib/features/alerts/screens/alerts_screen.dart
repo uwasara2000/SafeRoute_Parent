@@ -10,6 +10,7 @@ import '../../home/screens/home_screen.dart';
 import '../../profile/screens/profile_screen.dart';
 import '../../tracking/models/trip_event.dart';
 import '../../tracking/screens/live_tracking_screen.dart';
+import '../../tracking/services/bus_tracking_service.dart';
 import '../../tracking/services/tracking_api_service.dart';
 import '../../tracking/services/trip_id_for_child.dart';
 
@@ -24,10 +25,14 @@ class AlertsScreen extends StatefulWidget {
 
 class _AlertsScreenState extends State<AlertsScreen> {
   final ChildrenService _childrenService = ChildrenService();
+  final BusTrackingService _trackingService = BusTrackingService();
   final TrackingApiService _apiService = TrackingApiService();
 
   StreamSubscription<List<ChildModel>>? _childrenSubscription;
+  StreamSubscription<List<TripEvent>>? _eventsSubscription;
   List<ChildModel> _children = [];
+  List<TripEvent> _rtdbEvents = [];
+  List<TripEvent> _apiEvents = [];
   List<TripEvent> _events = [];
   ChildModel? _selectedChild;
   String? _childrenError;
@@ -85,6 +90,9 @@ class _AlertsScreenState extends State<AlertsScreen> {
       _isChildrenLoading = false;
       _childrenError = null;
       if (children.isEmpty) {
+        _eventsSubscription?.cancel();
+        _rtdbEvents = [];
+        _apiEvents = [];
         _events = [];
         _requestedTripKey = null;
         _eventRequestGeneration++;
@@ -104,8 +112,13 @@ class _AlertsScreenState extends State<AlertsScreen> {
     final requestGeneration = ++_eventRequestGeneration;
     final tripId = tripIdForChild(child);
     _requestedTripKey = '${child.id}:$tripId';
+    await _eventsSubscription?.cancel();
+    _eventsSubscription = null;
+
     if (tripId == null) {
       setState(() {
+        _rtdbEvents = [];
+        _apiEvents = [];
         _events = [];
         _error = 'Alerts are not available for this child’s route yet.';
         _isLoading = false;
@@ -116,29 +129,113 @@ class _AlertsScreenState extends State<AlertsScreen> {
     setState(() {
       _isLoading = true;
       _error = null;
+      _rtdbEvents = [];
+      _apiEvents = [];
     });
+
+    // 1. Stream real-time trip events from Firebase Realtime Database
+    _eventsSubscription = _trackingService
+        .watchTripEvents(tripId)
+        .listen(
+          (events) {
+            if (!mounted || requestGeneration != _eventRequestGeneration) {
+              return;
+            }
+            setState(() {
+              _rtdbEvents = events;
+              _events = _mergeEvents(_rtdbEvents, _apiEvents);
+              _isLoading = false;
+              _error = null;
+            });
+          },
+          onError: (_) {
+            if (!mounted || requestGeneration != _eventRequestGeneration) {
+              return;
+            }
+            if (_events.isEmpty) {
+              setState(() => _isLoading = false);
+            }
+          },
+        );
+
+    // 2. Optionally merge backend events if backend is reachable
     try {
       final events = await _apiService.fetchEvents(tripId);
       if (!mounted || requestGeneration != _eventRequestGeneration) return;
       setState(() {
-        _events = events;
+        _apiEvents = events;
+        _events = _mergeEvents(_rtdbEvents, _apiEvents);
         _isLoading = false;
+        _error = null;
       });
     } on TrackingApiException catch (error) {
       if (!mounted || requestGeneration != _eventRequestGeneration) return;
       setState(() {
-        _events = [];
-        _error = error.message;
+        if (_rtdbEvents.isEmpty) {
+          _error = null; // Allow empty live Firebase state without error screen
+        }
         _isLoading = false;
       });
+      debugPrint('[AlertsScreen] Backend alerts fallback skipped: ${error.message}');
     } catch (_) {
       if (!mounted || requestGeneration != _eventRequestGeneration) return;
       setState(() {
-        _events = [];
-        _error =
-            'Unable to load trip updates. Check your connection and try again.';
         _isLoading = false;
       });
+    }
+  }
+
+  List<TripEvent> _mergeEvents(
+    List<TripEvent> primary,
+    List<TripEvent> secondary,
+  ) {
+    final seen = <String>{};
+    final merged = <TripEvent>[];
+    for (final event in [...primary, ...secondary]) {
+      final key = event.id.isNotEmpty
+          ? event.id
+          : '${event.type}_${event.title}_${event.timestamp?.millisecondsSinceEpoch}';
+      if (seen.add(key)) {
+        merged.add(event);
+      }
+    }
+    merged.sort((left, right) {
+      final leftTime = left.timestamp;
+      final rightTime = right.timestamp;
+      if (leftTime == null) return 1;
+      if (rightTime == null) return -1;
+      return rightTime.compareTo(leftTime);
+    });
+    return merged;
+  }
+
+  IconData _iconForEventType(String type) {
+    switch (type) {
+      case 'TRIP_STARTED':
+        return Icons.directions_bus_rounded;
+      case 'BUS_ARRIVING_NEAR_HOUSE':
+        return Icons.home_rounded;
+      case 'CHILD_BOARDED':
+        return Icons.how_to_reg_rounded;
+      case 'TRIP_ENDED':
+        return Icons.flag_rounded;
+      default:
+        return Icons.notifications_active_outlined;
+    }
+  }
+
+  Color _colorForEventType(String type) {
+    switch (type) {
+      case 'TRIP_STARTED':
+        return const Color(0xFF2563EB);
+      case 'BUS_ARRIVING_NEAR_HOUSE':
+        return const Color(0xFFD97706);
+      case 'CHILD_BOARDED':
+        return const Color(0xFF10B981);
+      case 'TRIP_ENDED':
+        return const Color(0xFF0D6B5D);
+      default:
+        return const Color(0xFF475569);
     }
   }
 
@@ -169,6 +266,7 @@ class _AlertsScreenState extends State<AlertsScreen> {
   @override
   void dispose() {
     _childrenSubscription?.cancel();
+    _eventsSubscription?.cancel();
     _apiService.dispose();
     super.dispose();
   }
@@ -267,12 +365,20 @@ class _AlertsScreenState extends State<AlertsScreen> {
                       separatorBuilder: (_, __) => const SizedBox(height: 10),
                       itemBuilder: (context, index) {
                         final event = _events[index];
+                        final badgeColor = _colorForEventType(event.type);
                         return Card(
                           child: ListTile(
-                            leading: const CircleAvatar(
-                              child: Icon(Icons.notifications_active_outlined),
+                            leading: CircleAvatar(
+                              backgroundColor: badgeColor.withValues(alpha: 0.14),
+                              child: Icon(
+                                _iconForEventType(event.type),
+                                color: badgeColor,
+                              ),
                             ),
-                            title: Text(event.title),
+                            title: Text(
+                              event.title,
+                              style: const TextStyle(fontWeight: FontWeight.w600),
+                            ),
                             subtitle: Text(
                               [
                                 if (event.description.isNotEmpty)
