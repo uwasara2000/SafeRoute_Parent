@@ -1,17 +1,21 @@
 import 'package:flutter/material.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
-import '../services/driver_location_service.dart';
+import '../services/route_place_service.dart';
+import '../widgets/saved_route_map_preview.dart';
 
 class RouteStopsScreen extends StatefulWidget {
-  final String routeName;
+  final String? routeName;
   final String vehicleNumber;
   final String driverName;
+  final String? startPlace;
+  final String? endPlace;
 
   const RouteStopsScreen({
     super.key,
-    this.routeName = 'Route 07 • Lake Road',
+    this.routeName,
     this.vehicleNumber = 'NB-4578',
     this.driverName = 'Dilan',
+    this.startPlace,
+    this.endPlace,
   });
 
   @override
@@ -23,24 +27,26 @@ class _RouteStopsScreenState extends State<RouteStopsScreen>
   late AnimationController _animController;
   late Animation<double> _fadeAnimation;
   late Animation<Offset> _slideAnimation;
-  GoogleMapController? _mapController;
 
-  static const List<Map<String, dynamic>> _routeStops = [
-    {'name': 'Nawala Road stop', 'lat': 6.8906, 'lng': 79.8890, 'students': 4},
-    {'name': 'Open University stop', 'lat': 6.8860, 'lng': 79.8885, 'students': 6},
-    {'name': 'Nugegoda Junction stop', 'lat': 6.8745, 'lng': 79.8920, 'students': 3},
-    {'name': 'Kirulapone stop', 'lat': 6.8722, 'lng': 79.8850, 'students': 4},
-    {'name': 'Havelock Town stop', 'lat': 6.8770, 'lng': 79.8780, 'students': 3},
-    {'name': 'Thimbirigasyaya stop', 'lat': 6.8850, 'lng': 79.8710, 'students': 4},
-    {'name': 'Colombo Central College', 'lat': 6.9030, 'lng': 79.8615, 'students': 0},
-  ];
-
-  late final Set<Marker> _stopMarkers;
-  late final Set<Polyline> _routePolylines;
+  late final String _effectiveStartPlace;
+  late final String _effectiveEndPlace;
+  SavedRouteData? _resolvedRoute;
 
   @override
   void initState() {
     super.initState();
+    final saved = RoutePlaceService.currentSavedRoute;
+    _effectiveStartPlace = saved?.startPlace ??
+        (widget.startPlace?.trim().isNotEmpty == true
+            ? widget.startPlace!.trim()
+            : 'Nawala Junction');
+    _effectiveEndPlace = saved?.endPlace ??
+        (widget.endPlace?.trim().isNotEmpty == true
+            ? widget.endPlace!.trim()
+            : 'Royal College, Colombo 07');
+
+    _resolvedRoute = saved;
+
     _animController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 450),
@@ -60,52 +66,61 @@ class _RouteStopsScreenState extends State<RouteStopsScreen>
     ));
 
     _animController.forward();
-    _initMapOverlays();
+    if (_resolvedRoute == null) {
+      _resolveRoutePreview();
+    }
   }
 
-  void _initMapOverlays() {
-    final routePoints = DriverLocationService.route08Waypoints
-        .map((wp) => LatLng(wp['lat']!, wp['lng']!))
-        .toList();
+  Future<void> _resolveRoutePreview() async {
+    // 1. Try read-only restore from local cache / Firebase first (never overwrite)
+    final loaded = await RoutePlaceService.loadSavedRoute('route_08');
+    if (loaded != null) {
+      if (!mounted) return;
+      setState(() {
+        _resolvedRoute = loaded;
+      });
+      return;
+    }
 
-    _routePolylines = {
-      Polyline(
-        polylineId: const PolylineId('route_preview_polyline'),
-        points: routePoints,
-        color: const Color(0xFF2563EB),
-        width: 5,
-        startCap: Cap.roundCap,
-        endCap: Cap.roundCap,
-        jointType: JointType.round,
-      ),
-    };
-
-    _stopMarkers = {
-      for (int i = 0; i < _routeStops.length; i++)
-        Marker(
-          markerId: MarkerId('preview_stop_$i'),
-          position: LatLng(
-            _routeStops[i]['lat'] as double,
-            _routeStops[i]['lng'] as double,
+    // 2. Only if no saved route exists anywhere yet, build a local preview without overwriting Firebase
+    final startPos = await RoutePlaceService.resolvePlaceCoordinates(
+      _effectiveStartPlace,
+    );
+    final endPos = await RoutePlaceService.resolvePlaceCoordinates(
+      _effectiveEndPlace,
+    );
+    final roadPoints = await RoutePlaceService.fetchRoadRoute(
+      start: startPos,
+      end: endPos,
+    );
+    if (!mounted) return;
+    setState(() {
+      _resolvedRoute = SavedRouteData(
+        startPlace: _effectiveStartPlace,
+        endPlace: _effectiveEndPlace,
+        orderedStops: [
+          SavedRouteStop(
+            name: _effectiveStartPlace,
+            position: startPos,
+            order: 1,
+            isStart: true,
           ),
-          icon: BitmapDescriptor.defaultMarkerWithHue(
-            i == 0
-                ? BitmapDescriptor.hueGreen
-                : i == _routeStops.length - 1
-                    ? BitmapDescriptor.hueRed
-                    : BitmapDescriptor.hueAzure,
+          SavedRouteStop(
+            name: _effectiveEndPlace,
+            position: endPos,
+            order: 2,
+            isEnd: true,
           ),
-          infoWindow: InfoWindow(
-            title: _routeStops[i]['name'] as String,
-            snippet: '${_routeStops[i]['students']} students',
-          ),
-        ),
-    };
+        ],
+        startPosition: startPos,
+        endPosition: endPos,
+        roadPoints: roadPoints,
+      );
+    });
   }
 
   @override
   void dispose() {
-    _mapController?.dispose();
     _animController.dispose();
     super.dispose();
   }
@@ -254,71 +269,41 @@ class _RouteStopsScreenState extends State<RouteStopsScreen>
   }
 
   // ---------------------------------------------------------------------------
-  // Map Preview Card (Real Google Map)
+  // Map Preview Card (Real Google Map fitted to saved route)
   // ---------------------------------------------------------------------------
   Widget _buildMapCard() {
-    return Container(
-      height: 230,
-      width: double.infinity,
-      decoration: BoxDecoration(
-        color: const Color(0xFFE4ECE5),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: const Color(0xFFCBD5E1)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.04),
-            blurRadius: 10,
-            offset: const Offset(0, 3),
-          ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(20),
-        child: Stack(
+    final route = _resolvedRoute;
+    if (route == null) {
+      return Container(
+        height: 230,
+        width: double.infinity,
+        decoration: BoxDecoration(
+          color: const Color(0xFFE2E8F0),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: const Color(0xFFCBD5E1)),
+        ),
+        alignment: Alignment.center,
+        child: const Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            GoogleMap(
-              initialCameraPosition: const CameraPosition(
-                target: LatLng(6.8860, 79.8820),
-                zoom: 13.0,
-              ),
-              markers: _stopMarkers,
-              polylines: _routePolylines,
-              myLocationButtonEnabled: false,
-              zoomControlsEnabled: true,
-              mapToolbarEnabled: false,
-              onMapCreated: (controller) => _mapController = controller,
-            ),
-
-            // Top Left Floating Pill: Route • stops
-            Positioned(
-              top: 12,
-              left: 12,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(10),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.08),
-                      blurRadius: 8,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
-                ),
-                child: Text(
-                  '${widget.routeName.split('•').first.trim()} · ${_routeStops.length} stops',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF0F172A),
-                  ),
-                ),
+            CircularProgressIndicator(color: Color(0xFF2563EB)),
+            SizedBox(height: 10),
+            Text(
+              'Loading route on Google Maps...',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF475569),
               ),
             ),
           ],
         ),
-      ),
+      );
+    }
+
+    return SavedRouteMapPreview(
+      route: route,
+      height: 240,
     );
   }
 
@@ -359,9 +344,9 @@ class _RouteStopsScreenState extends State<RouteStopsScreen>
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              children: const [
-                Text(
-                  'NEXT STOP · 1.2 KM',
+              children: [
+                const Text(
+                  'START PLACE • ACTIVE ROUTE',
                   style: TextStyle(
                     fontSize: 10.5,
                     fontWeight: FontWeight.bold,
@@ -369,23 +354,27 @@ class _RouteStopsScreenState extends State<RouteStopsScreen>
                     color: Color(0xFF93C5FD),
                   ),
                 ),
-                SizedBox(height: 3),
+                const SizedBox(height: 3),
                 Text(
-                  'Lake Road',
-                  style: TextStyle(
+                  _resolvedRoute?.startPlace ?? _effectiveStartPlace,
+                  style: const TextStyle(
                     fontSize: 19,
                     fontWeight: FontWeight.bold,
                     letterSpacing: -0.3,
                     color: Colors.white,
                   ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
-                SizedBox(height: 3),
+                const SizedBox(height: 3),
                 Text(
-                  'Arriving 7:28 AM · 4 students',
-                  style: TextStyle(
+                  'Destination: ${_resolvedRoute?.endPlace ?? _effectiveEndPlace}',
+                  style: const TextStyle(
                     fontSize: 12.5,
                     color: Color(0xFF94A3B8),
                   ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ],
             ),
@@ -399,44 +388,41 @@ class _RouteStopsScreenState extends State<RouteStopsScreen>
   // Stop Sequence Timeline
   // ---------------------------------------------------------------------------
   Widget _buildStopTimeline() {
-    final stops = [
-      _StopTimelineItem(
-        title: 'Depot',
-        subtitle: 'Departed · 7:12 AM',
-        isCompleted: true,
-        isNext: false,
-        stopNumber: 0,
-      ),
-      _StopTimelineItem(
-        title: 'Lake Road',
-        subtitle: '7:28 AM · 4 students',
-        isCompleted: false,
-        isNext: true,
-        stopNumber: 1,
-      ),
-      _StopTimelineItem(
-        title: 'Temple Junction',
-        subtitle: '7:36 AM · 6 students',
-        isCompleted: false,
-        isNext: false,
-        stopNumber: 2,
-      ),
-      _StopTimelineItem(
-        title: 'Park Avenue',
-        subtitle: '7:48 AM · 5 students',
-        isCompleted: false,
-        isNext: false,
-        stopNumber: 3,
-      ),
-      _StopTimelineItem(
-        title: 'Colombo Central College',
-        subtitle: 'Estimated 8:05 AM',
-        isCompleted: false,
-        isNext: false,
-        stopNumber: 4,
-        isLast: true,
-      ),
-    ];
+    final orderedStops = _resolvedRoute?.orderedStops;
+    final stops = (orderedStops != null && orderedStops.isNotEmpty)
+        ? orderedStops
+            .map(
+              (s) => _StopTimelineItem(
+                title: s.name,
+                subtitle: s.isStart
+                    ? 'Start point · Scheduled departure'
+                    : s.isEnd
+                        ? 'End point · Final destination'
+                        : 'Stop #${s.order} · Scheduled pickup',
+                isCompleted: false,
+                isNext: s.isStart,
+                stopNumber: s.order,
+                isLast: s.isEnd,
+              ),
+            )
+            .toList()
+        : [
+            _StopTimelineItem(
+              title: _effectiveStartPlace,
+              subtitle: 'Start point · Scheduled 7:10 AM',
+              isCompleted: false,
+              isNext: true,
+              stopNumber: 1,
+            ),
+            _StopTimelineItem(
+              title: _effectiveEndPlace,
+              subtitle: 'End point · Estimated 8:05 AM',
+              isCompleted: false,
+              isNext: false,
+              stopNumber: 2,
+              isLast: true,
+            ),
+          ];
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),

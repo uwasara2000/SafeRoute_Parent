@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'core/constants/app_colors.dart';
 import 'features/auth/screens/driver_splash_screen.dart';
+import 'features/navigation/services/route_place_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -10,6 +11,7 @@ void main() async {
   } catch (e) {
     debugPrint('[SafeRoute Driver] Firebase initialization: $e');
   }
+  await RoutePlaceService.loadSavedRoute('route_08');
   runApp(const SafeRouteDriverApp());
 }
 

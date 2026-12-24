@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../services/route_place_service.dart';
+import '../widgets/saved_route_map_preview.dart';
 import 'active_trip_map_screen.dart';
 import 'route_stops_screen.dart';
 
@@ -7,13 +9,17 @@ class TripDetailsScreen extends StatefulWidget {
   final String routeName;
   final String vehicleNumber;
   final String driverName;
+  final String? startPlace;
+  final String? endPlace;
 
   const TripDetailsScreen({
     super.key,
     this.tripId = 'route_08',
-    this.routeName = 'Route 07 • Lake Road',
+    this.routeName = 'Route 08 • Nawala Junction',
     this.vehicleNumber = 'NB-4578',
     this.driverName = 'Dilan',
+    this.startPlace,
+    this.endPlace,
   });
 
   @override
@@ -21,7 +27,194 @@ class TripDetailsScreen extends StatefulWidget {
 }
 
 class _TripDetailsScreenState extends State<TripDetailsScreen> {
+  late final TextEditingController _startPlaceController;
+  late final TextEditingController _endPlaceController;
+  final TextEditingController _newStopController = TextEditingController();
+  final List<String> _intermediateStops = [];
+  bool _isSavingRoute = false;
+  bool _hasUnsavedStopEdits = false;
   int _completedChecks = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    final saved = RoutePlaceService.currentSavedRoute;
+    _startPlaceController = TextEditingController(
+      text: saved?.startPlace ?? widget.startPlace ?? 'Nawala Junction',
+    );
+    _endPlaceController = TextEditingController(
+      text: saved?.endPlace ?? widget.endPlace ?? 'Royal College, Colombo 07',
+    );
+    if (saved != null) {
+      _intermediateStops.addAll(saved.intermediateStops);
+    } else {
+      _loadSavedStops();
+    }
+  }
+
+  Future<void> _loadSavedStops() async {
+    final loaded = await RoutePlaceService.loadSavedRoute(widget.tripId);
+    if (!mounted || loaded == null) return;
+    setState(() {
+      _startPlaceController.text = loaded.startPlace;
+      _endPlaceController.text = loaded.endPlace;
+      _intermediateStops
+        ..clear()
+        ..addAll(loaded.intermediateStops);
+      _hasUnsavedStopEdits = false;
+    });
+  }
+
+  void _addIntermediateStop() {
+    final stopName = _newStopController.text.trim();
+    if (stopName.isEmpty) return;
+    setState(() {
+      _intermediateStops.add(stopName);
+      _newStopController.clear();
+      _hasUnsavedStopEdits = true;
+    });
+  }
+
+  Future<void> _editStopAt(int orderedIndex) async {
+    final total = _intermediateStops.length + 2;
+    final isStart = orderedIndex == 0;
+    final isEnd = orderedIndex == total - 1;
+    final currentName = isStart
+        ? _startPlaceController.text
+        : isEnd
+            ? _endPlaceController.text
+            : _intermediateStops[orderedIndex - 1];
+
+    final editCtrl = TextEditingController(text: currentName);
+    final updated = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          isStart
+              ? 'Edit Start Place'
+              : isEnd
+                  ? 'Edit End Place'
+                  : 'Edit Stop #${orderedIndex + 1}',
+        ),
+        content: TextField(
+          controller: editCtrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Stop / Place name',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              final val = editCtrl.text.trim();
+              if (val.isNotEmpty) {
+                Navigator.pop(ctx, val);
+              }
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF2563EB),
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Update'),
+          ),
+        ],
+      ),
+    );
+    editCtrl.dispose();
+
+    if (updated == null || !mounted) return;
+    setState(() {
+      if (isStart) {
+        _startPlaceController.text = updated;
+      } else if (isEnd) {
+        _endPlaceController.text = updated;
+      } else {
+        _intermediateStops[orderedIndex - 1] = updated;
+      }
+      _hasUnsavedStopEdits = true;
+    });
+  }
+
+  void _moveIntermediateStop(int intermediateIndex, int delta) {
+    final nextIndex = intermediateIndex + delta;
+    if (nextIndex < 0 || nextIndex >= _intermediateStops.length) return;
+    setState(() {
+      final item = _intermediateStops.removeAt(intermediateIndex);
+      _intermediateStops.insert(nextIndex, item);
+      _hasUnsavedStopEdits = true;
+    });
+  }
+
+  void _removeIntermediateStop(int intermediateIndex) {
+    setState(() {
+      _intermediateStops.removeAt(intermediateIndex);
+      _hasUnsavedStopEdits = true;
+    });
+  }
+
+  Future<void> _saveRoute() async {
+    final start = _startPlaceController.text.trim();
+    final end = _endPlaceController.text.trim();
+    if (start.isEmpty || end.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please enter both Start place and End place.'),
+          backgroundColor: Color(0xFFEF4444),
+        ),
+      );
+      return;
+    }
+
+    FocusScope.of(context).unfocus();
+    setState(() => _isSavingRoute = true);
+    try {
+      final saved = await RoutePlaceService.saveRoute(
+        tripId: widget.tripId,
+        startPlace: start,
+        endPlace: end,
+        intermediateStops: _intermediateStops,
+      );
+      if (!mounted) return;
+      setState(() => _hasUnsavedStopEdits = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Saved ${saved.orderedStops.length} stops: $start → $end',
+          ),
+          backgroundColor: const Color(0xFF10B981),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isSavingRoute = false);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _startPlaceController.dispose();
+    _endPlaceController.dispose();
+    _newStopController.dispose();
+    super.dispose();
+  }
+
+  String get _resolvedStartPlace => _startPlaceController.text.trim().isNotEmpty
+      ? _startPlaceController.text.trim()
+      : (RoutePlaceService.currentSavedRoute?.startPlace ??
+          widget.startPlace ??
+          'Nawala Junction');
+
+  String get _resolvedEndPlace => _endPlaceController.text.trim().isNotEmpty
+      ? _endPlaceController.text.trim()
+      : (RoutePlaceService.currentSavedRoute?.endPlace ??
+          widget.endPlace ??
+          'Royal College, Colombo 07');
   final List<Map<String, dynamic>> _checklist = [
     {'title': 'Tire pressure & tread inspection', 'checked': false},
     {'title': 'Brake response & emergency handbrake', 'checked': false},
@@ -211,12 +404,25 @@ class _TripDetailsScreenState extends State<TripDetailsScreen> {
   }
 
   void _launchNavigation() {
+    if (_startPlaceController.text.trim().isEmpty ||
+        _endPlaceController.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please enter both Start place and End place.'),
+          backgroundColor: Color(0xFFEF4444),
+        ),
+      );
+      return;
+    }
+
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => ActiveTripMapScreen(
           tripId: widget.tripId,
           shift: 'Morning',
           driverName: widget.driverName,
+          startPlace: _resolvedStartPlace,
+          endPlace: _resolvedEndPlace,
         ),
       ),
     );
@@ -354,26 +560,224 @@ class _TripDetailsScreenState extends State<TripDetailsScreen> {
                           ),
                         ),
                         const SizedBox(height: 5),
-                        const Text(
-                          'Route 07 • Lake Road',
-                          style: TextStyle(
+                        Text(
+                          _resolvedStartPlace,
+                          style: const TextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.bold,
                             letterSpacing: -0.3,
                             color: Colors.white,
                           ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
                         const SizedBox(height: 3),
-                        const Text(
-                          'Colombo Central College',
-                          style: TextStyle(
+                        Text(
+                          'To $_resolvedEndPlace',
+                          style: const TextStyle(
                             fontSize: 12.5,
                             color: Color(0xFF94A3B8),
                           ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ],
                     ),
                   ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+
+            // 1b. Start, Intermediate Stops & End Place Card
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.03),
+                    blurRadius: 10,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'ROUTE LOCATIONS & STOPS',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 0.7,
+                      color: Color(0xFF64748B),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _startPlaceController,
+                    onChanged: (_) => setState(() => _hasUnsavedStopEdits = true),
+                    decoration: InputDecoration(
+                      labelText: 'Start place',
+                      hintText: 'e.g. Nawala Junction',
+                      prefixIcon: const Icon(
+                        Icons.trip_origin_rounded,
+                        color: Color(0xFF2563EB),
+                        size: 20,
+                      ),
+                      filled: true,
+                      fillColor: const Color(0xFFF8FAFC),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+
+                  // Add Intermediate Stop Row
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _newStopController,
+                          onSubmitted: (_) => _addIntermediateStop(),
+                          decoration: InputDecoration(
+                            labelText: 'Add stop',
+                            hintText: 'e.g. Temple Junction',
+                            prefixIcon: const Icon(
+                              Icons.add_location_alt_outlined,
+                              color: Color(0xFF0D6B5D),
+                              size: 20,
+                            ),
+                            isDense: true,
+                            filled: true,
+                            fillColor: const Color(0xFFF8FAFC),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: const BorderSide(
+                                color: Color(0xFFE2E8F0),
+                              ),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: const BorderSide(
+                                color: Color(0xFFE2E8F0),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      SizedBox(
+                        height: 48,
+                        child: ElevatedButton.icon(
+                          onPressed: _addIntermediateStop,
+                          icon: const Icon(Icons.add_rounded, size: 18),
+                          label: const Text(
+                            'Add',
+                            style: TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF0D6B5D),
+                            foregroundColor: Colors.white,
+                            elevation: 0,
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+
+                  TextField(
+                    controller: _endPlaceController,
+                    onChanged: (_) => setState(() => _hasUnsavedStopEdits = true),
+                    decoration: InputDecoration(
+                      labelText: 'End place',
+                      hintText: 'e.g. Royal College, Colombo 07',
+                      prefixIcon: const Icon(
+                        Icons.flag_rounded,
+                        color: Color(0xFF22C55E),
+                        size: 20,
+                      ),
+                      filled: true,
+                      fillColor: const Color(0xFFF8FAFC),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 46,
+                    child: ElevatedButton.icon(
+                      onPressed: _isSavingRoute ? null : _saveRoute,
+                      icon: _isSavingRoute
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.save_rounded, size: 18),
+                      label: Text(
+                        _isSavingRoute
+                            ? 'Saving all stops...'
+                            : 'Save All Stops (${_intermediateStops.length + 2})',
+                        style: const TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF2563EB),
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  // Google Map Preview (auto-updates when Save is pressed)
+                  ValueListenableBuilder<SavedRouteData?>(
+                    valueListenable: RoutePlaceService.savedRouteNotifier,
+                    builder: (context, savedRoute, _) {
+                      if (savedRoute == null) return const SizedBox.shrink();
+                      return Padding(
+                        padding: const EdgeInsets.only(top: 14),
+                        child: SavedRouteMapPreview(
+                          route: savedRoute,
+                          height: 215,
+                        ),
+                      );
+                    },
+                  ),
+
+                  // Ordered Stop Sequence directly under the map (editable & reorderable)
+                  const SizedBox(height: 16),
+                  _buildOrderedStopsUnderMap(),
                 ],
               ),
             ),
@@ -641,6 +1045,8 @@ class _TripDetailsScreenState extends State<TripDetailsScreen> {
                         routeName: widget.routeName,
                         vehicleNumber: widget.vehicleNumber,
                         driverName: widget.driverName,
+                        startPlace: _resolvedStartPlace,
+                        endPlace: _resolvedEndPlace,
                       ),
                     ),
                   );
@@ -711,6 +1117,169 @@ class _TripDetailsScreenState extends State<TripDetailsScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildOrderedStopsUnderMap() {
+    final allStopNames = <String>[
+      _resolvedStartPlace,
+      ..._intermediateStops,
+      _resolvedEndPlace,
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              'STOP ORDER (${allStopNames.length} STOPS)',
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 0.7,
+                color: Color(0xFF64748B),
+              ),
+            ),
+            if (_hasUnsavedStopEdits)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFEF3C7),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: const Text(
+                  'Tap Save All Stops to update map',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFFB45309),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        ListView.separated(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          itemCount: allStopNames.length,
+          separatorBuilder: (_, _) => const SizedBox(height: 8),
+          itemBuilder: (context, index) {
+            final isStart = index == 0;
+            final isEnd = index == allStopNames.length - 1;
+            final intermediateIdx = index - 1;
+            final badgeColor = isStart
+                ? const Color(0xFF10B981)
+                : isEnd
+                    ? const Color(0xFFEF4444)
+                    : const Color(0xFF2563EB);
+            final roleLabel = isStart
+                ? 'START'
+                : isEnd
+                    ? 'END'
+                    : 'STOP ${index + 1}';
+
+            return Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      color: badgeColor,
+                      shape: BoxShape.circle,
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      '${index + 1}',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          roleLabel,
+                          style: TextStyle(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 0.6,
+                            color: badgeColor,
+                          ),
+                        ),
+                        Text(
+                          allStopNames[index],
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF0F172A),
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (!isStart && !isEnd) ...[
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      tooltip: 'Move up',
+                      onPressed: intermediateIdx > 0
+                          ? () => _moveIntermediateStop(intermediateIdx, -1)
+                          : null,
+                      icon: const Icon(Icons.arrow_upward_rounded, size: 17),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      tooltip: 'Move down',
+                      onPressed:
+                          intermediateIdx < _intermediateStops.length - 1
+                              ? () => _moveIntermediateStop(intermediateIdx, 1)
+                              : null,
+                      icon: const Icon(Icons.arrow_downward_rounded, size: 17),
+                    ),
+                  ],
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: 'Edit stop',
+                    onPressed: () => _editStopAt(index),
+                    icon: const Icon(
+                      Icons.edit_outlined,
+                      size: 17,
+                      color: Color(0xFF2563EB),
+                    ),
+                  ),
+                  if (!isStart && !isEnd)
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      tooltip: 'Remove stop',
+                      onPressed: () => _removeIntermediateStop(intermediateIdx),
+                      icon: const Icon(
+                        Icons.delete_outline_rounded,
+                        size: 17,
+                        color: Color(0xFFEF4444),
+                      ),
+                    ),
+                ],
+              ),
+            );
+          },
+        ),
+      ],
     );
   }
 

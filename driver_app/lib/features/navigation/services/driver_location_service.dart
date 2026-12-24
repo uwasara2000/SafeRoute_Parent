@@ -199,6 +199,8 @@ class DriverLocationService {
   Future<void> startLocationBroadcast({
     required String tripId,
     String? driverName,
+    String? startPlace,
+    String? endPlace,
     Function(BusLocation)? onLocationUpdated,
     Function(String message)? onError,
     bool clearExistingPath = true,
@@ -214,17 +216,34 @@ class DriverLocationService {
     _isBroadcasting = true;
 
     try {
+      final hasRoutePlaces =
+          (startPlace?.trim().isNotEmpty == true) ||
+          (endPlace?.trim().isNotEmpty == true);
+      if (hasRoutePlaces) {
+        await _database.ref('liveTrips/$tripId/routeInfo').set({
+          if (startPlace != null && startPlace.trim().isNotEmpty)
+            'startPlace': startPlace.trim(),
+          if (endPlace != null && endPlace.trim().isNotEmpty)
+            'endPlace': endPlace.trim(),
+          'updatedAt': DateTime.now().millisecondsSinceEpoch,
+        });
+      }
+
       if (clearExistingPath) {
         _lastPathLat = null;
         _lastPathLng = null;
         await _database.ref('liveTrips/$tripId/path').remove();
         final name =
             driverName != null && driverName.trim().isNotEmpty ? driverName.trim() : 'Driver';
+        final routeSummary = (startPlace?.trim().isNotEmpty == true &&
+                endPlace?.trim().isNotEmpty == true)
+            ? ' (${startPlace!.trim()} → ${endPlace!.trim()})'
+            : '';
         await emitTripEvent(
           tripId: tripId,
           type: 'TRIP_STARTED',
           title: 'Route Started',
-          description: '$name started the school bus route.',
+          description: '$name started the school bus route$routeSummary.',
         );
       }
       await _database.ref('liveTrips/$tripId/active').set(true);
@@ -307,6 +326,8 @@ class DriverLocationService {
   Future<void> stopLocationBroadcast(
     String tripId, {
     String? driverName,
+    String? startPlace,
+    String? endPlace,
   }) async {
     await pauseLocationBroadcast();
     _lastPathLat = null;
@@ -316,11 +337,15 @@ class DriverLocationService {
       await _database.ref('liveTrips/$tripId/active').set(false);
       final name =
           driverName != null && driverName.trim().isNotEmpty ? driverName.trim() : 'Driver';
+      final routeSummary = (startPlace?.trim().isNotEmpty == true &&
+              endPlace?.trim().isNotEmpty == true)
+          ? ' (${startPlace!.trim()} → ${endPlace!.trim()})'
+          : '';
       await emitTripEvent(
         tripId: tripId,
         type: 'TRIP_ENDED',
         title: 'Route Ended',
-        description: '$name ended the school bus route safely.',
+        description: '$name ended the school bus route$routeSummary safely.',
       );
       await _firestore.collection('trips').doc(tripId).set({
         'status': 'completed',

@@ -3,6 +3,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import '../../../core/constants/app_colors.dart';
 import '../services/driver_location_service.dart';
+import '../services/route_place_service.dart';
 import '../../incidents/screens/report_delay_screen.dart';
 import '../../roster/screens/driver_students_screen.dart';
 
@@ -10,12 +11,16 @@ class ActiveTripMapScreen extends StatefulWidget {
   final String tripId;
   final String shift;
   final String driverName;
+  final String startPlace;
+  final String endPlace;
 
   const ActiveTripMapScreen({
     super.key,
     required this.tripId,
     required this.shift,
     required this.driverName,
+    this.startPlace = 'Nawala Junction',
+    this.endPlace = 'Royal College, Colombo 07',
   });
 
   @override
@@ -35,15 +40,8 @@ class _ActiveTripMapScreenState extends State<ActiveTripMapScreen> {
   final Set<int> _notifiedNearStopIndices = {};
   static const double _nearStopThresholdMeters = 250.0;
 
-  final List<Map<String, dynamic>> _stops = [
-    {'name': 'Lake Road stop', 'lat': 6.8906, 'lng': 79.8890, 'students': 4},
-    {'name': 'Temple Junction stop', 'lat': 6.8860, 'lng': 79.8885, 'students': 6},
-    {'name': 'Nugegoda Junction stop', 'lat': 6.8745, 'lng': 79.8920, 'students': 3},
-    {'name': 'Kirulapone stop', 'lat': 6.8722, 'lng': 79.8850, 'students': 4},
-    {'name': 'Havelock Town stop', 'lat': 6.8770, 'lng': 79.8780, 'students': 3},
-    {'name': 'Thimbirigasyaya stop', 'lat': 6.8850, 'lng': 79.8710, 'students': 4},
-    {'name': 'Colombo Central College', 'lat': 6.9030, 'lng': 79.8615, 'students': 0},
-  ];
+  late List<Map<String, dynamic>> _stops;
+  List<LatLng> _plannedRoutePoints = const [];
 
   late Set<Polyline> _polylines;
   late Set<Marker> _markers;
@@ -51,8 +49,85 @@ class _ActiveTripMapScreenState extends State<ActiveTripMapScreen> {
   @override
   void initState() {
     super.initState();
+    _stops = [
+      {'name': widget.startPlace, 'lat': 6.8906, 'lng': 79.8890, 'students': 4},
+      {'name': widget.endPlace, 'lat': 6.9044, 'lng': 79.8622, 'students': 0},
+    ];
+    _plannedRoutePoints = DriverLocationService.route08Waypoints
+        .map((wp) => LatLng(wp['lat']!, wp['lng']!))
+        .toList();
     _initRouteData();
+    _resolveEnteredRouteEndpoints();
     _startLiveBroadcast(clearExistingPath: true);
+  }
+
+  Future<void> _resolveEnteredRouteEndpoints() async {
+    final cached =
+        RoutePlaceService.currentSavedRoute ??
+        await RoutePlaceService.loadSavedRoute(widget.tripId);
+    final matchesCached = cached != null &&
+        cached.startPlace.toLowerCase() == widget.startPlace.trim().toLowerCase() &&
+        cached.endPlace.toLowerCase() == widget.endPlace.trim().toLowerCase();
+
+    final startPos = matchesCached
+        ? cached.startPosition
+        : await RoutePlaceService.resolvePlaceCoordinates(
+            widget.startPlace,
+            fallback: const LatLng(6.8906, 79.8890),
+          );
+    final endPos = matchesCached
+        ? cached.endPosition
+        : await RoutePlaceService.resolvePlaceCoordinates(
+            widget.endPlace,
+            fallback: const LatLng(6.9044, 79.8622),
+          );
+    final roadPoints = matchesCached
+        ? cached.roadPoints
+        : await RoutePlaceService.fetchRoadRoute(
+            start: startPos,
+            end: endPos,
+          );
+    if (!mounted) return;
+
+    final resolvedStops = (matchesCached && cached.orderedStops.isNotEmpty)
+        ? cached.orderedStops
+            .map(
+              (s) => {
+                'name': s.name,
+                'lat': s.position.latitude,
+                'lng': s.position.longitude,
+                'students': s.isEnd ? 0 : 4,
+              },
+            )
+            .toList()
+        : [
+            {
+              'name': widget.startPlace,
+              'lat': startPos.latitude,
+              'lng': startPos.longitude,
+              'students': 4,
+            },
+            {
+              'name': widget.endPlace,
+              'lat': endPos.latitude,
+              'lng': endPos.longitude,
+              'students': 0,
+            },
+          ];
+
+    setState(() {
+      _stops = resolvedStops;
+      _plannedRoutePoints = roadPoints;
+      if (!_hasGpsLock) {
+        _currentPosition = startPos;
+      }
+      _polylines = _buildPolylines();
+      _markers = _buildMarkers();
+    });
+
+    if (!_hasGpsLock) {
+      _mapController?.animateCamera(CameraUpdate.newLatLngZoom(startPos, 13.5));
+    }
   }
 
   @override
@@ -67,17 +142,14 @@ class _ActiveTripMapScreenState extends State<ActiveTripMapScreen> {
   }
 
   Set<Polyline> _buildPolylines() {
-    final routePoints = DriverLocationService.route08Waypoints
-        .map((wp) => LatLng(wp['lat']!, wp['lng']!))
-        .toList();
-
     return {
-      Polyline(
-        polylineId: const PolylineId('route_08_path'),
-        points: routePoints,
-        color: const Color(0xFF0D6B5D).withValues(alpha: 0.35),
-        width: 4,
-      ),
+      if (_plannedRoutePoints.length >= 2)
+        Polyline(
+          polylineId: const PolylineId('route_08_path'),
+          points: _plannedRoutePoints,
+          color: const Color(0xFF0D6B5D).withValues(alpha: 0.45),
+          width: 4,
+        ),
       if (_liveTrailPoints.length >= 2)
         Polyline(
           polylineId: const PolylineId('live_travelled_path'),
@@ -140,6 +212,8 @@ class _ActiveTripMapScreenState extends State<ActiveTripMapScreen> {
     await _locationService.startLocationBroadcast(
       tripId: widget.tripId,
       driverName: widget.driverName,
+      startPlace: widget.startPlace,
+      endPlace: widget.endPlace,
       clearExistingPath: clearExistingPath,
       onLocationUpdated: (busLoc) {
         if (!mounted) return;
@@ -263,8 +337,8 @@ class _ActiveTripMapScreenState extends State<ActiveTripMapScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Complete Trip?'),
-        content: const Text(
-          'All students have arrived at Royal College. Finish trip and close live GPS broadcast?',
+        content: Text(
+          'All students have arrived at ${widget.endPlace}. Finish trip and close live GPS broadcast?',
         ),
         actions: [
           TextButton(
@@ -277,6 +351,8 @@ class _ActiveTripMapScreenState extends State<ActiveTripMapScreen> {
               await _locationService.stopLocationBroadcast(
                 widget.tripId,
                 driverName: widget.driverName,
+                startPlace: widget.startPlace,
+                endPlace: widget.endPlace,
               );
               if (mounted) {
                 Navigator.pop(context, false);
@@ -308,13 +384,15 @@ class _ActiveTripMapScreenState extends State<ActiveTripMapScreen> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'Route 08 Navigation',
-              style: TextStyle(
-                fontSize: 16,
+            Text(
+              '${widget.startPlace} → ${widget.endPlace}',
+              style: const TextStyle(
+                fontSize: 15,
                 fontWeight: FontWeight.bold,
                 color: AppColors.textPrimary,
               ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
             Text(
               '${widget.shift} Shift • NB-4821',

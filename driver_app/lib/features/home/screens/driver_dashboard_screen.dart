@@ -4,6 +4,8 @@ import '../../navigation/screens/trip_details_screen.dart';
 import '../../navigation/screens/driver_trips_screen.dart';
 import '../../navigation/screens/route_stops_screen.dart';
 import '../../navigation/screens/gps_status_screen.dart';
+import '../../navigation/services/route_place_service.dart';
+import '../../navigation/widgets/saved_route_map_preview.dart';
 import '../../roster/screens/driver_students_screen.dart';
 import '../../incidents/screens/report_delay_screen.dart';
 import '../../incidents/screens/emergency_alert_screen.dart';
@@ -30,6 +32,17 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
   late final Animation<double> _pulseOpacity;
 
   int _currentNavIndex = 0;
+  bool _isSavingRoute = false;
+  late final TextEditingController _startPlaceController;
+  late final TextEditingController _endPlaceController;
+
+  String get _startPlace => _startPlaceController.text.trim().isNotEmpty
+      ? _startPlaceController.text.trim()
+      : (RoutePlaceService.currentSavedRoute?.startPlace ?? 'Nawala Junction');
+  String get _endPlace => _endPlaceController.text.trim().isNotEmpty
+      ? _endPlaceController.text.trim()
+      : (RoutePlaceService.currentSavedRoute?.endPlace ??
+          'Royal College, Colombo 07');
 
   // Staggered Slide & Fade Animations
   late final Animation<Offset> _statusSlide;
@@ -136,13 +149,82 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
     );
 
     _entranceController.forward();
+
+    final saved = RoutePlaceService.currentSavedRoute;
+    _startPlaceController = TextEditingController(
+      text: saved?.startPlace ?? 'Nawala Junction',
+    );
+    _endPlaceController = TextEditingController(
+      text: saved?.endPlace ?? 'Royal College, Colombo 07',
+    );
+    RoutePlaceService.savedRouteNotifier.addListener(_syncFromSavedRoute);
+    if (saved == null) {
+      RoutePlaceService.loadSavedRoute('route_08');
+    }
+  }
+
+  void _syncFromSavedRoute() {
+    final saved = RoutePlaceService.currentSavedRoute;
+    if (!mounted || saved == null) return;
+    setState(() {
+      _startPlaceController.text = saved.startPlace;
+      _endPlaceController.text = saved.endPlace;
+    });
   }
 
   @override
   void dispose() {
+    RoutePlaceService.savedRouteNotifier.removeListener(_syncFromSavedRoute);
     _pulseController.dispose();
     _entranceController.dispose();
+    _startPlaceController.dispose();
+    _endPlaceController.dispose();
     super.dispose();
+  }
+
+  void _swapPlaces() {
+    final temp = _startPlaceController.text;
+    setState(() {
+      _startPlaceController.text = _endPlaceController.text;
+      _endPlaceController.text = temp;
+    });
+  }
+
+  Future<void> _saveRoute() async {
+    final start = _startPlaceController.text.trim();
+    final end = _endPlaceController.text.trim();
+    if (start.isEmpty || end.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please enter both Start place and End place.'),
+          backgroundColor: Color(0xFFEF4444),
+        ),
+      );
+      return;
+    }
+
+    FocusScope.of(context).unfocus();
+    setState(() => _isSavingRoute = true);
+    try {
+      await RoutePlaceService.saveRoute(
+        tripId: 'route_08',
+        startPlace: start,
+        endPlace: end,
+        intermediateStops:
+            RoutePlaceService.currentSavedRoute?.intermediateStops ?? const [],
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Route saved: $start → $end'),
+          backgroundColor: const Color(0xFF10B981),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isSavingRoute = false);
+      }
+    }
   }
 
   void _navigateToLiveMap() {
@@ -152,6 +234,8 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
           tripId: 'route_08',
           shift: 'Morning',
           driverName: widget.driverName,
+          startPlace: _startPlace,
+          endPlace: _endPlace,
         ),
       ),
     );
@@ -499,9 +583,11 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                 MaterialPageRoute(
                   builder: (_) => TripDetailsScreen(
                     tripId: 'route_08',
-                    routeName: 'Route 07 • Lake Road',
+                    routeName: 'Route 08 • $_startPlace',
                     vehicleNumber: 'NB-4578',
                     driverName: widget.driverName,
+                    startPlace: _startPlace,
+                    endPlace: _endPlace,
                   ),
                 ),
               );
@@ -629,7 +715,153 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                     ),
                   ],
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 14),
+
+                // Driver Start & End Place Inputs
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _startPlaceController,
+                              onChanged: (_) => setState(() {}),
+                              decoration: InputDecoration(
+                                labelText: 'Start place',
+                                hintText: 'Enter starting point',
+                                prefixIcon: const Icon(
+                                  Icons.trip_origin_rounded,
+                                  color: Color(0xFF10B981),
+                                  size: 18,
+                                ),
+                                isDense: true,
+                                filled: true,
+                                fillColor: Colors.white,
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                  borderSide: const BorderSide(
+                                    color: Color(0xFFE2E8F0),
+                                  ),
+                                ),
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                  borderSide: const BorderSide(
+                                    color: Color(0xFFE2E8F0),
+                                  ),
+                                ),
+                              ),
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF0F172A),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          IconButton(
+                            onPressed: _swapPlaces,
+                            tooltip: 'Swap start and end place',
+                            icon: const Icon(
+                              Icons.swap_vert_rounded,
+                              color: Color(0xFF2563EB),
+                            ),
+                            style: IconButton.styleFrom(
+                              backgroundColor: const Color(0xFFEFF6FF),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: _endPlaceController,
+                        onChanged: (_) => setState(() {}),
+                        decoration: InputDecoration(
+                          labelText: 'End place',
+                          hintText: 'Enter destination / school',
+                          prefixIcon: const Icon(
+                            Icons.flag_rounded,
+                            color: Color(0xFFEF4444),
+                            size: 18,
+                          ),
+                          isDense: true,
+                          filled: true,
+                          fillColor: Colors.white,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide: const BorderSide(
+                              color: Color(0xFFE2E8F0),
+                            ),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide: const BorderSide(
+                              color: Color(0xFFE2E8F0),
+                            ),
+                          ),
+                        ),
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF0F172A),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 44,
+                        child: ElevatedButton.icon(
+                          onPressed: _isSavingRoute ? null : _saveRoute,
+                          icon: _isSavingRoute
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : const Icon(Icons.save_rounded, size: 18),
+                          label: Text(
+                            _isSavingRoute ? 'Saving route...' : 'Save Route',
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF2563EB),
+                            foregroundColor: Colors.white,
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                        ),
+                      ),
+                      ValueListenableBuilder<SavedRouteData?>(
+                        valueListenable: RoutePlaceService.savedRouteNotifier,
+                        builder: (context, savedRoute, _) {
+                          if (savedRoute == null) return const SizedBox.shrink();
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 12),
+                            child: SavedRouteMapPreview(
+                              route: savedRoute,
+                              height: 195,
+                            ),
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
 
                 // Scheduled Departure Box
                 Container(
@@ -750,8 +982,10 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                       MaterialPageRoute(
                         builder: (_) => RouteStopsScreen(
                           driverName: widget.driverName,
-                          routeName: 'Route 07 • Lake Road',
+                          routeName: 'Route 08 • $_startPlace',
                           vehicleNumber: 'NB-4578',
+                          startPlace: _startPlace,
+                          endPlace: _endPlace,
                         ),
                       ),
                     );
